@@ -8,9 +8,12 @@ ESP32 firmware for my MQTT home-automation devices, built with PlatformIO in VS 
 | `StairLights_V5` | ESP32 DOIT DevKit V1 | WS2812 stair lighting (colour, brightness, pattern over MQTT) |
 | `SumpMonitor_V5` | ESP32 DOIT DevKit V1 | Sump pit float switches, pump cycle times |
 | `SlidingDoorLock` | DFRobot FireBeetle ESP32 (`firebeetle32`) | Battery powered (4 AA) servo lock: LOCK/UNLOCK over MQTT, battery voltage |
+| `ChristmasLights` | ESP32 DOIT DevKit V1 | 16 light channels switched through an SX1509 I/O expander (I2C), set over MQTT |
 | `MQTT_Minimal` | ESP32 DOIT DevKit V1 | Starting point for new devices: the framework with no sensors |
 
-All of them share the same MQTT_Minimal framework (`include/MQTT_Minimal.h` and the WiFi/MQTT/setup code in `src/main.cpp`):
+`LightDriverMQTT` is not firmware: it's a Windows Forms test app (.NET 10, Visual Studio) that sends ChristmasLights commands. See [ChristmasLights and LightDriverMQTT](#christmaslights-and-lightdrivermqtt).
+
+All the firmware projects share the same MQTT_Minimal framework (`include/MQTT_Minimal.h` and the WiFi/MQTT/setup code in `src/main.cpp`):
 
 - Connects to WiFi and an MQTT broker; reports to OpenHAB over MQTT.
 - If WiFi fails for 60 s or MQTT for 2 min, starts a setup access point named after the device's hostname at `192.168.42.1`. Joining it opens the setup page automatically (captive portal).
@@ -27,6 +30,18 @@ All of them share the same MQTT_Minimal framework (`include/MQTT_Minimal.h` and 
 `SlidingDoorLock` defines `LOW_POWER`: the CPU light sleeps whenever it is idle and WiFi dozes between beacons while staying connected, so commands still arrive within about a second. The prebuilt Arduino core has power management turned off, so this project builds Arduino as an ESP-IDF component (`framework = arduino, espidf`) with the settings in `sdkconfig.defaults`. `components/esp_littlefs` (a git submodule - clone with `--recursive`, or run `git submodule update --init --recursive`) supplies LittleFS. The first build compiles ESP-IDF and takes a few minutes.
 
 ESP-IDF won't build from a path containing spaces, so keep this repo in a folder without any (e.g. `E:\GitHub\HomeAutomation`).
+
+## ChristmasLights and LightDriverMQTT
+
+`ChristmasLights` subscribes to `MQTTXMAS/Command`. Every controller gets the same message: three 16-character `0`/`1` fields separated by spaces, one field per controller, for example:
+```
+1010101010101010 0000000011111111 1111111111111111
+```
+Each controller uses only the field picked by **Message segment** on its setup page (first, second or third) and ignores the other two. The first character drives output 0. All 16 outputs are written to the SX1509 in one I2C transaction, so a pattern changes at once. The setup page also sets each SX1509's I2C address (`0x3E`, `0x3F`, `0x70` or `0x71`, set by the board's ADDR jumpers) and shows "(not responding)" if no board answers there.
+
+`LightDriverMQTT` publishes those commands from a PC. It connects to the broker, reconnects automatically, can run a built-in test pattern on a timer, and can publish a pattern you type in. To build it:
+1. Copy `LightDriverMQTT/LightDriverMQTT/Secrets.example.cs` to `Secrets.cs` in the same folder and fill in the broker address, port, user and password. `Secrets.cs` is git-ignored.
+2. Open `LightDriverMQTT/LightDriverMQTT.slnx` in Visual Studio and run it.
 
 ## MQTT broker: Raspberry Pi (openHABian)
 
