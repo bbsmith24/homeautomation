@@ -24,7 +24,39 @@ namespace LightDriverMQTT
         bool reconnecting;       // reconnect loop is running
         bool connecting;         // a connect attempt is in progress
         bool closing;            // form is closing - stop reconnecting
-
+        int pattern1Index = 0;
+        ushort[] pattern1 = { 0b0000000000000000, 
+                              0b0000000000000001,
+                              0b0000000000000010,
+                              0b0000000000000100,
+                              0b0000000000001000,
+                              0b0000000000010000,
+                              0b0000000000100000,
+                              0b0000000001000000,
+                              0b0000000010000000,
+                              0b0000000100000000,
+                              0b0000001000000000,
+                              0b0000010000000000,
+                              0b0000100000000000,
+                              0b0001000000000000,
+                              0b0010000000000000,
+                              0b0100000000000000,
+                              0b1000000000000000,
+                              0b0100000000000000,
+                              0b0010000000000000,
+                              0b0001000000000000,
+                              0b0000100000000000,
+                              0b0000010000000000,
+                              0b0000001000000000,
+                              0b0000000100000000,
+                              0b0000000010000000,
+                              0b0000000001000000,
+                              0b0000000000100000,
+                              0b0000000000010000,
+                              0b0000000000001000,
+                              0b0000000000000100,
+                              0b0000000000000010,
+                              0b0000000000000001 };
         public Form1()
         {
             InitializeComponent();
@@ -34,9 +66,9 @@ namespace LightDriverMQTT
         // connect button shows the connection state: green "Connected" or red "Disconnected"
         private void UpdateConnectButton()
         {
-            button2.UseVisualStyleBackColor = false;
-            button2.BackColor = isConnected ? Color.Green : Color.Red;
-            button2.Text = isConnected ? "Connected" : "Disconnected";
+            btn_ConnectMQTT.UseVisualStyleBackColor = false;
+            btn_ConnectMQTT.BackColor = isConnected ? Color.Green : Color.Red;
+            btn_ConnectMQTT.Text = isConnected ? "Connected" : "Disconnected";
         }
 
         // one connect attempt - true if connected. Runs on the UI thread (no ConfigureAwait(false))
@@ -189,7 +221,7 @@ namespace LightDriverMQTT
         }
 
         // Publish: stop the timer pattern and send the pattern box - 3 x 16 '0'/'1' separated by spaces
-        private async void button1_Click(object sender, EventArgs e)
+        private async void sendPattern_Click(object sender, EventArgs e)
         {
             if (!isConnected || client == null)
             {
@@ -198,21 +230,27 @@ namespace LightDriverMQTT
             }
 
             // same format the timer sends: three 16 character binary fields, any whitespace between
-            string[] fields = textBox1.Text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            string[] fields = txt_PatternToPublish.Text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
             if (fields.Length != 3 || fields.Any(f => f.Length != 16 || f.Any(c => c != '0' && c != '1')))
             {
                 MessageBox.Show("Enter three 16 digit binary values (0 and 1 only) separated by spaces, e.g.\n\n1010101010101010 0000111100001111 1111000011110000",
                                 "Invalid Pattern", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                textBox1.Focus();
+                txt_PatternToPublish.Focus();
                 return;
             }
-            string payloadStr = string.Join(" ", fields);
-            textBox1.Text = payloadStr;   // show it tidied up
-
+            string payloadStr = "";
+            for (int fldIdx = 0; fldIdx < 3; fldIdx++)
+            {
+                System.Diagnostics.Debug.WriteLine($"Field {fldIdx}: {fields[fldIdx]}");
+                payloadStr += fields[fldIdx] + " ";
+            }
+           //payloadStr = payloadStr.TrimEnd();   // remove the trailing space
+            txt_PatternToPublish.Text = payloadStr;   // show it tidied up
+            System.Diagnostics.Debug.WriteLine("Publishing>" + payloadStr + "<");
             // the timer would overwrite the pattern on its next tick
-            timer1.Enabled = false;
-            button3.Text = "Start Timer";
-            button3.BackColor = Color.Red;
+            delayTimer.Enabled = false;
+            btn_StartTimer.Text = "Start Timer";
+            btn_StartTimer.BackColor = Color.Red;
 
             try
             {
@@ -225,7 +263,7 @@ namespace LightDriverMQTT
             }
         }
 
-        private async void button2_Click(object sender, EventArgs e)
+        private async void connectMQTT_Click(object sender, EventArgs e)
         {
             // already connected, or the reconnect loop is already on it
             if (isConnected || reconnecting || connecting)
@@ -235,13 +273,13 @@ namespace LightDriverMQTT
             if (!await ConnectToBrokerAsync())
             {
                 // first connect failed - nothing to resume, so stop the timer
-                timer1.Enabled = false;
-                button3.Text = "Start Timer";
-                button3.BackColor = Color.Red;
+                delayTimer.Enabled = false;
+                btn_StartTimer.Text = "Start Timer";
+                btn_StartTimer.BackColor = Color.Red;
             }
         }
 
-        private async void timer1_Tick(object sender, EventArgs e)
+        private async void DelayTimer_Tick(object sender, EventArgs e)
         {
             String payloadStr;
             if (!isConnected || client == null)
@@ -250,24 +288,27 @@ namespace LightDriverMQTT
                 {
                     return;   // keep the timer running, the pattern resumes once reconnected
                 }
-                timer1.Enabled = false;
+                delayTimer.Enabled = false;
                 counter = 0;
-                button3.Text = "Start Timer";
-                button3.BackColor = Color.Red;
+                btn_StartTimer.Text = "Start Timer";
+                btn_StartTimer.BackColor = Color.Red;
                 return;
             }
             if (counter < 0)
             {
-                messageVal[0] = 0x0000;
+                //messageVal[0] = 0x0000;
                 messageVal[1] = 0x0000;
                 messageVal[2] = 0x0000;
             }
             else
             {
-                messageVal[0] = (UInt16)(messageVal[0] | (1 << counter));
+                //messageVal[0] = (UInt16)(messageVal[0] | (1 << counter));
                 messageVal[1] = (UInt16)((0x0000 | (1 << counter)));
                 messageVal[2] = (UInt16)((0x0000 | (1 << (15 - counter))));
             }
+            if (pattern1Index > 31)
+                pattern1Index = 0;
+            messageVal[0] = pattern1[pattern1Index++];
             payloadStr = "";
             for (int idx = 0; idx < 3; idx++)
             {
@@ -276,6 +317,7 @@ namespace LightDriverMQTT
 
             try
             {
+                System.Diagnostics.Debug.WriteLine("Publishing>" + payloadStr + "<");
                 await client.PublishAsync("MQTTXMAS/Command", payloadStr);
             }
             catch (Exception ex)
@@ -289,14 +331,13 @@ namespace LightDriverMQTT
 
             counter = counter + 1 < 16 ? counter + 1 : -1;
         }
-
-        private void button3_Click(object sender, EventArgs e)
+        private void startTimer_Click(object sender, EventArgs e)
         {
-            if (timer1.Enabled)
+            if (delayTimer.Enabled)
             {
-                timer1.Enabled = false;
-                button3.Text = "Start Timer";
-                button3.BackColor = Color.Red;
+                delayTimer.Enabled = false;
+                btn_StartTimer.Text = "Start Timer";
+                btn_StartTimer.BackColor = Color.Red;
             }
             else
             {
@@ -306,9 +347,9 @@ namespace LightDriverMQTT
                     return;
                 }
 
-                timer1.Enabled = true;
-                button3.Text = "Stop Timer";
-                button3.BackColor = Color.Green;
+                delayTimer.Enabled = true;
+                btn_StartTimer.Text = "Stop Timer";
+                btn_StartTimer.BackColor = Color.Green;
             }
         }
 
@@ -316,7 +357,7 @@ namespace LightDriverMQTT
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
             closing = true;
-            timer1.Enabled = false;
+            delayTimer.Enabled = false;
             HiveMQClient? c = client;
             if (c != null)
             {
@@ -347,10 +388,10 @@ namespace LightDriverMQTT
             return new string(chars);
         }
 
-        private void numericUpDown1_ValueChanged(object sender, EventArgs e)
+        private void setDelay_ValueChanged(object sender, EventArgs e)
         {
-            frameDelay = (int)numericUpDown1.Value;
-            timer1.Interval = frameDelay;
+            frameDelay = (int)nUD_SetDelay.Value;
+            delayTimer.Interval = frameDelay;
         }
     }
 }
