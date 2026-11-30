@@ -27,7 +27,7 @@
 // WiFi
 // firmware version shown on the setup page - bump when releasing
 #define FW_VERSION "1.0.0"
-String WIFI_HOSTNAME = "MQTT-MINIMAL";
+String WIFI_HOSTNAME = "MQTT-LIGHTS";
 String WIFI_SSID     = SECRET_WIFI_SSID;
 String WIFI_PASSWORD = SECRET_WIFI_PASSWORD;
 IPAddress wifiIP(0, 0, 0, 0);

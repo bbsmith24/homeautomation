@@ -8,8 +8,9 @@
     DeviceSpecific.h, MQTT_Callback() and the device specific functions at the end
 
 */
-//#define DEBUG_VERBOSE
+#define DEBUG_VERBOSE
 //#define DEBUG_EXTRA_VERBOSE
+#define USE_DISPLAY
 
 #include <Arduino.h>
 #include <WiFi.h>               //
@@ -158,13 +159,17 @@ void UpdateLights(String payloadStr)
 void setup()
 {
   Serial.begin(115200);
-
   delay(10000);
   #ifdef DEBUG_VERBOSE
     Serial.println("BBS April 2025");
     Serial.println("MQTT MINIMAL");
     Serial.println("============");
   #endif
+
+  char randomStr[20];
+  sprintf(randomStr, "%c%c%c%c", (char)random(65, 90), (char)random(65, 90), (char)random(65, 90), (char)random(65, 90)); 
+  sprintf(tmpStr, "%s %s", WIFI_HOSTNAME.c_str(), randomStr);
+  WIFI_HOSTNAME = tmpStr;
 
   // OLED display setup
   if(!oledDisplay.begin(SSD1306_SWITCHCAPVCC, SCREEN_ADDRESS)) 
@@ -177,7 +182,7 @@ void setup()
   oledString[0] = "-----";
   oledString[1] = "-----";
   oledString[2] = "-----";
-  oledString[3] = mqttDeviceName;
+  oledString[3] = "-----";
   RefreshOLED(1);
 
   // open LittleFS, format 
@@ -238,15 +243,10 @@ void setup()
     Serial.printf("WiFi Setup user %s password (%d chars) host %s\n",WIFI_SSID.c_str(), WIFI_PASSWORD.length(), WIFI_HOSTNAME.c_str());
   #endif
   // Initialize WiFi
-  char randomStr[20];
-  sprintf(randomStr, "%c%c%c%c", (char)random(65, 90), (char)random(65, 90), (char)random(65, 90), (char)random(65, 90)); 
- 
-  sprintf(tmpStr, "%s %s", WIFI_HOSTNAME.c_str(), randomStr);
-  WIFI_HOSTNAME = tmpStr;
   connectMode = NOT_CONNECTED;
   WiFi.hostname(WIFI_HOSTNAME);
   #ifdef DEBUG_VERBOSE
-    Serial.printf("start WiFi %s\n",WIFI_SSID.c_str());
+    Serial.printf("start WiFi %s %s\n",WIFI_SSID.c_str(), WIFI_HOSTNAME.c_str());
   #endif
   LowPower_Setup();
   WiFi.begin(WIFI_SSID.c_str(), WIFI_PASSWORD.c_str());
@@ -436,7 +436,7 @@ void WiFi_Setup()
       Serial.println(WiFi.localIP());
       #endif
       wifiIP = WiFi.localIP();
-      sprintf(tmpStr, "STATION %s", WiFi.localIP().toString().c_str());
+      sprintf(tmpStr, "ST %s", WiFi.localIP().toString().c_str());
       oledString[0] = tmpStr;
       RefreshOLED(1);
       connectMode = STATION;
@@ -1291,10 +1291,10 @@ void LITTLEFS_DeleteFile(fs::FS &fs, const char * path)
 void RefreshOLED(int fontSize)
 {
   #ifdef USE_DISPLAY
-    if(!oledDisplayActive)
-    {
-      return;
-    }
+  //if(!oledDisplayActive)
+  //{
+  //  return;
+  //}
   oledDisplay.clearDisplay();
   oledDisplay.setTextSize(fontSize);             // Draw 2X-scale text
   oledDisplay.setTextColor(SSD1306_WHITE);
@@ -1306,9 +1306,10 @@ void RefreshOLED(int fontSize)
     #endif  
     oledDisplay.setCursor(0,y);             // Start at top-left corner
     oledDisplay.print(oledString[idx].c_str());
+    oledDisplay.display();
     y+= 16;
   }
-  oledDisplay.display();
+  //oledDisplay.display();
   #endif
 }
 // ================================ end OLED display functions ================================
