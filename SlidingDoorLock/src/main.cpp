@@ -7,8 +7,8 @@
     Based on MQTT_Minimal framework also by Brian Smith
 
 */
-#define DEBUG_VERBOSE
-#define DEBUG_EXTRA_VERBOSE
+//#define DEBUG_VERBOSE
+//#define DEBUG_EXTRA_VERBOSE
 
 #include <Arduino.h>
 #include <WiFi.h>               //
