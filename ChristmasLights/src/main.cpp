@@ -8,7 +8,7 @@
     DeviceSpecific.h, MQTT_Callback() and the device specific functions at the end
 
 */
-#define DEBUG_VERBOSE
+//#define DEBUG_VERBOSE
 //#define DEBUG_EXTRA_VERBOSE
 #define USE_DISPLAY
 
