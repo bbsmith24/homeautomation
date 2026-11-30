@@ -216,13 +216,13 @@ void setup()
     WIFI_PASSWORD = "REPLACE_ME";
   }
   #ifdef DEBUG_VERBOSE
-    Serial.printf("WiFi Setup user %s password %s host %s\n",WIFI_SSID.c_str(), WIFI_PASSWORD.c_str(), WIFI_HOSTNAME.c_str());
+    Serial.printf("WiFi Setup user %s password (%d chars) host %s\n",WIFI_SSID.c_str(), WIFI_PASSWORD.length(), WIFI_HOSTNAME.c_str());
   #endif
   // Initialize WiFi
   connectMode = NOT_CONNECTED;
   WiFi.hostname(WIFI_HOSTNAME);
   #ifdef DEBUG_VERBOSE
-    Serial.printf("start WiFi %s %s\n",WIFI_SSID.c_str(), WIFI_PASSWORD.c_str());
+    Serial.printf("start WiFi %s\n",WIFI_SSID.c_str());
   #endif
   LowPower_Setup();
   WiFi.begin(WIFI_SSID.c_str(), WIFI_PASSWORD.c_str());
@@ -445,7 +445,7 @@ void WiFi_Setup()
       return;
     }
     #ifdef DEBUG_VERBOSE
-      Serial.printf("[WiFi] Attempting to connect to SSID '%s' (password '%s')\n", WIFI_SSID.c_str(), WIFI_PASSWORD.c_str());
+      Serial.printf("[WiFi] Attempting to connect to SSID '%s' (password %d chars)\n", WIFI_SSID.c_str(), WIFI_PASSWORD.length());
       Serial.printf("[WiFi] Connection attempt %d\n", attemptCount);
     #endif
     sprintf(tmpStr, "WiFi attempt %d", attemptCount);
@@ -712,7 +712,7 @@ void LoadCredentials()
     Serial.print("SSID: ");
     Serial.println(WIFI_SSID);
     Serial.print("PASSWORD: ");
-    Serial.println(WIFI_PASSWORD);
+    Serial.printf("(%d chars)\n", WIFI_PASSWORD.length());
     Serial.print("Timezone offset: ");
     Serial.print(tz);
     Serial.print(" ");
@@ -730,7 +730,7 @@ void LoadCredentials()
     Serial.print("User: ");
     Serial.println(mqtt_user);
     Serial.print("Password: ");
-    Serial.println(mqtt_password);
+    Serial.printf("(%d chars)\n", mqtt_password.length());
   #endif
   WriteHTML();
 }
@@ -877,7 +877,7 @@ void ApplyPendingSettings()
       }
     }
     #ifdef DEBUG_EXTRA_VERBOSE
-      Serial.printf("%s %s\n", name.c_str(), value.c_str());
+      Serial.printf("%s %s\n", name.c_str(), name.indexOf("pass") >= 0 ? "(hidden)" : value.c_str());
     #endif
   }
   SaveCredentials();
@@ -902,7 +902,7 @@ void SaveCredentials()
     Serial.print("SSID set to: ");
     Serial.println(WIFI_SSID);
     Serial.print("Password set to: ");
-    Serial.println(WIFI_PASSWORD);
+    Serial.printf("(%d chars)\n", WIFI_PASSWORD.length());
     Serial.print("IP Address: ");
     Serial.println(wifiIP.toString());
     Serial.print("Time zone offset set to: ");
@@ -916,7 +916,7 @@ void SaveCredentials()
     Serial.print("MQTT username: ");
     Serial.println(mqtt_user);
     Serial.print("MQTT password: ");
-    Serial.println(mqtt_password);
+    Serial.printf("(%d chars)\n", mqtt_password.length());
   #endif
   #ifdef DEBUG_VERBOSE
     // read back what was written so the serial log shows whether the save worked
