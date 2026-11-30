@@ -39,6 +39,28 @@ ESP-IDF won't build from a path containing spaces, so keep this repo in a folder
 ```
 Each controller uses only the field picked by **Message segment** on its setup page (first, second or third) and ignores the other two. The first character drives output 0. All 16 outputs are written to the SX1509 in one I2C transaction, so a pattern changes at once. There is one SX1509, and its I2C address (`0x3E`, `0x3F`, `0x70` or `0x71`, set by the board's ADDR jumpers) is found at startup, so the jumpers need no matching setting. The OLED and setup page show the address found, or "SX1509 not found"; after fixing the wiring, restart the controller.
 
+After each update the controller reads the SX1509 pins back and publishes the result to `MQTTXMAS/PinCheck`, e.g. `ok sent 1010101010101010`, or `BAD ports 12,15 sent ... read ...` for outputs commanded on that the SX1509 couldn't pull low. The OLED's bottom line shows `pins ok` or `BAD 12,15`. Ports are numbered 1-16 in command order.
+
+### Powering the relays
+
+The SX1509 outputs sink the inputs of active-low 5 V relay modules. Each relay coil draws about 70-75 mA from the relay board's 5 V, so all 16 on is about 1.2 A, plus up to about 0.5 A for the ESP32 during WiFi bursts.
+
+**Don't run the relays from the ESP32's 5V pin.** That current comes in through the dev board's USB connector and its protection diode (often rated 1 A, and dropping 0.3-0.5 V) or polyfuse. With several relays on, the 5 V sags, and the relays that need the most voltage to pull in stop switching: one at a time works, but with several on, some outputs stay off even though `PinCheck` can still read `ok`. A bigger USB power supply doesn't fix this, because the bottleneck is the board, not the supply.
+
+**Use one 5 V supply rated 2.5-3 A, wired separately to each board:**
+```
+5 V supply (+) --+-- relay board VCC (or JD-VCC)
+                 +-- ESP32 5V/VIN pin
+5 V supply (-) --+-- relay board GND
+                 +-- ESP32 GND
+```
+- The relay current goes straight to the relay board and never passes through the ESP32 board. Use 22 AWG or heavier wire for the relay branch.
+- The grounds must be connected, so the SX1509 and the relay inputs share a reference.
+- If the relay board has a `JD-VCC` jumper, remove it, feed `JD-VCC`/`GND` from the supply, and connect `VCC` to the ESP32's 3.3 V. The coils then run from the supply, and the inputs run at the SX1509's 3.3 V logic level, so an output that's off (high) fully turns its input off.
+- **Don't plug in USB while the board is powered from its 5V pin,** unless you've checked the board has a diode between USB and 5 V. Without one, the supply back-feeds into the PC's USB port. Update over OTA (`http://<device-ip>/update`), or unplug the 5 V supply before connecting USB.
+
+### LightDriverMQTT
+
 `LightDriverMQTT` publishes those commands from a PC. It connects to the broker, reconnects automatically, can run a built-in test pattern on a timer, and can publish a pattern you type in. To build it:
 1. Copy `LightDriverMQTT/LightDriverMQTT/Secrets.example.cs` to `Secrets.cs` in the same folder and fill in the broker address, port, user and password. `Secrets.cs` is git-ignored.
 2. Open `LightDriverMQTT/LightDriverMQTT.slnx` in Visual Studio and run it.
