@@ -7,7 +7,7 @@
   DMQTT_Minimal.h - core functionality
 */
 // debugging
-//#define DEBUG_VERBOSE
+#define DEBUG_VERBOSE
 //#define DEBUG_EXTRA_VERBOSE
 // wifi
 #define WIFI_RETRY 5000L

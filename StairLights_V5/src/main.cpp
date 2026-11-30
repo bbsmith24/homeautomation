@@ -608,6 +608,8 @@ void MQTT_Publish()
 // publish specific topic
 void MQTT_Publish(int topicID)
 {
+  return; // disable publishing for now - test in parallel with installed stair lights controller
+/*
   int pubSubResult = 0;
   #ifdef DEBUG_VERBOSE
     Serial.print("publishing ");
@@ -623,6 +625,7 @@ void MQTT_Publish(int topicID)
     Serial.println(published_payload[topicID]);
   #endif
   MQTT_client.loop();
+*/
 }
 // ================================ end MQTT functions ================================
 // ================================ begin credentials and LITTLEFS functions ================================

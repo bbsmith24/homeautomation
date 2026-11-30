@@ -5,7 +5,7 @@ ESP32 firmware for my MQTT home-automation devices, built with PlatformIO in VS 
 | Project | Board | What it does |
 |---|---|---|
 | `GarageDoor_V4` | DFRobot FireBeetle ESP32 (`firebeetle32`) | Garage door opener button and open/closed sensing |
-| `StairLights_V5` | ESP32 DOIT DevKit V1 | WS2812 stair lighting (colour, brightness, pattern over MQTT) |
+| `StairLights_V5` | DFRobot FireBeetle ESP32 (`firebeetle32`) | WS2812 stair lighting (colour, brightness, pattern over MQTT) |
 | `SumpMonitor_V5` | ESP32 DOIT DevKit V1 | Sump pit float switches, pump cycle times |
 | `SlidingDoorLock` | DFRobot FireBeetle ESP32 (`firebeetle32`) | Battery powered (4 AA) servo lock: LOCK/UNLOCK over MQTT, battery voltage |
 | `ChristmasLights` | ESP32 DOIT DevKit V1 | 16 light channels switched through an SX1509 I/O expander (I2C), set over MQTT |
