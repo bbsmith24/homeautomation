@@ -69,7 +69,10 @@ String published_payload[MAX_PUBLISH];
 // neopixel settings
 
 #define NUMPIXELS    14  // NeoPixels in strip
-#define NEO_PIN      12  // NeoPixel control pin
+// FireBeetle pins: 25/26/27 (D2/D3/D4) are safe. Never use 6-11 (flash), avoid 0/2/5/12/15
+// (strapping - e.g. GPIO 12 held high by the strip data line at reset powers the flash at 1.8 V
+// and the board won't boot), and 34-39 are input only. The OLED uses 21 (SDA) and 22 (SCL)
+#define NEO_PIN      25  // NeoPixel control pin - D2 (was 12 on the DOIT DevKit)
 #define MAX_BRIGHT  255  // max brightness of 0-255 range
 #define NEO_CHANNEL		1
 
