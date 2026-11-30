@@ -59,9 +59,10 @@ String subscribed_topic[MAX_SUBSCRIBE] =  { "MQTTXMAS/Command" };
 // defines for subscribed topics - more descriptive than array indices
 #define SUBSCRIBE_COMMAND 1
 // published topics to send to server
-#define MAX_PUBLISH 2
+#define MAX_PUBLISH 3
 String published_topic[MAX_PUBLISH] = { "MQTTXMAS/LastUpdate",
-                                        "MQTTXMAS/BootTime"
+                                        "MQTTXMAS/BootTime",
+                                        "MQTTXMAS/PinCheck"   // result of the readback after each lights update - see UpdateLights()
  };
 // SX1509 I/O expander - one board, its address is found at startup (FindSX1509())
 #define DEFINED_OUTPUTS 16
@@ -73,9 +74,12 @@ bool sx1509Ok = false;     // board found and initialized in SetupSensors()
 const byte SX1509_VALID_ADDRESS[SX1509_VALID_COUNT] = {0x3E, 0x3F, 0x70, 0x71}; // set by the ADDR jumpers
 #define sx1509OldAddressPath "/sxAddr0.txt"   // address file from the old setup page setting - deleted at startup
 const byte SX1509_LED_PIN[DEFINED_OUTPUTS] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}; // output index -> SX1509 pin
+#define PIN_CHECK_SETTLE_MS 20   // wait after an update before reading the pins back
+bool pinCheckPending = false;    // UpdateLights() runs in the MQTT callback - publish the result from loop()
 // add defines here to avoid remembering what the index means - optional
 #define PUBLISH_TIME 0
 #define BOOT_TIME 1
+#define PIN_CHECK 2
 String published_payload[MAX_PUBLISH];
 void UpdateLights(String command);
 // sensor/control specific

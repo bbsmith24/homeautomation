@@ -64,6 +64,8 @@ void LowPower_Idle();
 void SetupSensors();
 bool ReadSensors();
 byte FindSX1509();
+byte WriteSX1509Data(uint16_t portData);
+void CheckSX1509Pins(uint16_t portData, byte writeErr);
 // handle subscribed messages
 void MQTT_Callback(char* topic, byte* payload, unsigned int length) 
 { 
@@ -140,18 +142,103 @@ void UpdateLights(String payloadStr)
       portData &= ~(1u << SX1509_LED_PIN[idx]);
     }
   }
-  Wire.beginTransmission(sx1509Address);
-  Wire.write(SX1509_REG_DATA_B);       // pins 15-8, the SX1509 auto-increments to RegDataA (pins 7-0)
-  Wire.write((uint8_t)(portData >> 8));
-  Wire.write((uint8_t)(portData & 0xFF));
-  byte err = Wire.endTransmission();
+  byte err = WriteSX1509Data(portData);
   #ifdef DEBUG_VERBOSE
     if(err != 0)
     {
       Serial.printf("[Lights] SX1509 write failed, I2C error %d\n", err);
     }
   #endif
-  (void)err;
+  CheckSX1509Pins(portData, err);
+}
+//
+// write all 16 outputs - RegDataB (pins 15-8) then RegDataA (pins 7-0), the SX1509 auto-increments
+// the register address. The same bytes the SparkFun library's digitalWrite() writes, all pins at once
+//
+byte WriteSX1509Data(uint16_t portData)
+{
+  Wire.beginTransmission(sx1509Address);
+  Wire.write(SX1509_REG_DATA_B);
+  Wire.write((uint8_t)(portData >> 8));
+  Wire.write((uint8_t)(portData & 0xFF));
+  return Wire.endTransmission();
+}
+//
+// read the pins back after an update. Reading RegData returns the level actually on each pin, not
+// the value written, so an output commanded on (LOW) that reads HIGH is one the SX1509 can't pull
+// down - its load draws more than the pin can sink, or the supply sagged. If every pin reads as
+// commanded but a light stays off, the problem is past the SX1509 (driver board, wiring, light,
+// or - as with relays run from the ESP32's USB 5V pin - not enough supply current for the coils).
+// Result: OLED line 3 and MQTTXMAS/PinCheck, e.g.
+//   "ok sent 1001000000000001"
+//   "BAD ports 12,15 sent 1111111111111111 read 1111111111101101"
+// strings use the command's order - first character is port 1 (SX1509_LED_PIN[0]), '1' = on
+//
+void CheckSX1509Pins(uint16_t portData, byte writeErr)
+{
+  char sentStr[DEFINED_OUTPUTS + 1];
+  char readStr[DEFINED_OUTPUTS + 1];
+  char badStr[64] = "";
+  uint16_t readData = 0;
+  byte err = writeErr;
+  if(err == 0)
+  {
+    delay(PIN_CHECK_SETTLE_MS);
+    Wire.beginTransmission(sx1509Address);
+    Wire.write(SX1509_REG_DATA_B);
+    err = Wire.endTransmission(false);   // repeated start, then read RegDataB and RegDataA
+    if((err == 0) && (Wire.requestFrom(sx1509Address, (uint8_t)2) == 2))
+    {
+      readData = ((uint16_t)Wire.read() << 8);
+      readData |= Wire.read();
+    }
+    else if(err == 0)
+    {
+      err = 0xFF;   // no data returned
+    }
+  }
+  int badCount = 0;
+  for(int idx = 0; idx < DEFINED_OUTPUTS; idx++)
+  {
+    uint16_t bit = 1u << SX1509_LED_PIN[idx];
+    sentStr[idx] = (portData & bit) ? '0' : '1';   // active low - LOW = on
+    readStr[idx] = (readData & bit) ? '0' : '1';
+    if((err == 0) && (sentStr[idx] != readStr[idx]))
+    {
+      int len = strlen(badStr);
+      snprintf(badStr + len, sizeof(badStr) - len, "%s%d", badCount ? "," : "", idx + 1);
+      badCount++;
+    }
+  }
+  sentStr[DEFINED_OUTPUTS] = '\0';
+  readStr[DEFINED_OUTPUTS] = '\0';
+  String oledStatus;
+  if(err != 0)
+  {
+    sprintf(tmpStr, "I2C error %d sent %s", err, sentStr);
+    oledStatus = "I2C error";
+  }
+  else if(badCount)
+  {
+    sprintf(tmpStr, "BAD ports %s sent %s read %s", badStr, sentStr, readStr);
+    oledStatus = String("BAD ") + badStr;
+  }
+  else
+  {
+    sprintf(tmpStr, "ok sent %s", sentStr);
+    oledStatus = "pins ok";
+  }
+  published_payload[PIN_CHECK] = tmpStr;
+  pinCheckPending = true;
+  // the OLED shares the I2C bus - redraw only when the status changes
+  if(oledString[3] != oledStatus)
+  {
+    oledString[3] = oledStatus;
+    RefreshOLED(1);
+  }
+  #ifdef DEBUG_VERBOSE
+    Serial.printf("[Lights] %s\n", tmpStr);
+  #endif
 }
 //
 // main setup
@@ -390,6 +477,12 @@ void loop()
   }
   ElegantOTA.loop();
   MQTT_client.loop();
+  // pin check from the last lights update - published here, not from inside the MQTT callback
+  if(pinCheckPending && MQTT_client.connected())
+  {
+    pinCheckPending = false;
+    MQTT_client.publish(published_topic[PIN_CHECK].c_str(), published_payload[PIN_CHECK].c_str());
+  }
 }
 // ================================ begin Wifi and config functions ================================
 // set up wifi in STATION mode if wifi is available, or AP mode to provide setup access point 

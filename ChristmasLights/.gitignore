@@ -4,3 +4,6 @@
 .vscode/launch.json
 .vscode/ipch
 include/secrets.h
+
+# firmware images for OTA updates
+ota/
