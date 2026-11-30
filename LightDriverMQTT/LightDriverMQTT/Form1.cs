@@ -25,8 +25,8 @@ namespace LightDriverMQTT
         bool connecting;         // a connect attempt is in progress
         bool closing;            // form is closing - stop reconnecting
         int pattern1Index = 0;
-        ushort[] pattern1 = { 0b0000000000000000, 
-                              0b0000000000000001,
+        int pattern1Length = 64;    
+        ushort[] pattern1 = { 0b0000000000000001,
                               0b0000000000000010,
                               0b0000000000000100,
                               0b0000000000001000,
@@ -42,21 +42,57 @@ namespace LightDriverMQTT
                               0b0010000000000000,
                               0b0100000000000000,
                               0b1000000000000000,
-                              0b0100000000000000,
-                              0b0010000000000000,
-                              0b0001000000000000,
-                              0b0000100000000000,
-                              0b0000010000000000,
-                              0b0000001000000000,
-                              0b0000000100000000,
-                              0b0000000010000000,
-                              0b0000000001000000,
-                              0b0000000000100000,
-                              0b0000000000010000,
-                              0b0000000000001000,
-                              0b0000000000000100,
-                              0b0000000000000010,
-                              0b0000000000000001 };
+                              0b1010101010101010,
+                              0b1010101010101010,
+                              0b1010101010101010,
+                              0b1010101010101010,
+                              0b0101010101010101,
+                              0b0101010101010101,
+                              0b0101010101010101,
+                              0b0101010101010101,
+                              0b1111111100000000,
+                              0b1111111100000000,
+                              0b1111111100000000,
+                              0b1111111100000000,
+                              0b0000000011111111,
+                              0b0000000011111111,
+                              0b0000000011111111,
+                              0b0000000011111111,
+                              0b0000000000000001,
+                              0b0000000000000011,
+                              0b0000000000000111,
+                              0b0000000000001111,
+                              0b0000000000011111,
+                              0b0000000000111111,
+                              0b0000000001111111,
+                              0b0000000011111111,
+                              0b0000000111111111,
+                              0b0000001111111111,
+                              0b0000011111111111,
+                              0b0000111111111111,
+                              0b0001111111111111,
+                              0b0011111111111111,
+                              0b0111111111111111,
+                              0b1111111111111111,
+                              0b1111111111111110,
+                              0b1111111111111100,
+                              0b1111111111111000,
+                              0b1111111111110000,
+                              0b1111111111100000,
+                              0b1111111111000000,
+                              0b1111111110000000,
+                              0b1111111100000000,
+                              0b1111111000000000,
+                              0b1111110000000000,
+                              0b1111100000000000,
+                              0b1111000000000000,
+                              0b1110000000000000,
+                              0b1100000000000000,
+                              0b1000000000000000,
+                              0b0000000000000000
+        };
+        ushort[] curPattern = { 0, 0, 0 };
+        ushort[] clickCount = { 0, 0, 0 };
         public Form1()
         {
             InitializeComponent();
@@ -244,7 +280,7 @@ namespace LightDriverMQTT
                 System.Diagnostics.Debug.WriteLine($"Field {fldIdx}: {fields[fldIdx]}");
                 payloadStr += fields[fldIdx] + " ";
             }
-           //payloadStr = payloadStr.TrimEnd();   // remove the trailing space
+            //payloadStr = payloadStr.TrimEnd();   // remove the trailing space
             txt_PatternToPublish.Text = payloadStr;   // show it tidied up
             System.Diagnostics.Debug.WriteLine("Publishing>" + payloadStr + "<");
             // the timer would overwrite the pattern on its next tick
@@ -306,7 +342,7 @@ namespace LightDriverMQTT
                 messageVal[1] = (UInt16)((0x0000 | (1 << counter)));
                 messageVal[2] = (UInt16)((0x0000 | (1 << (15 - counter))));
             }
-            if (pattern1Index > 31)
+            if (pattern1Index >= pattern1Length)
                 pattern1Index = 0;
             messageVal[0] = pattern1[pattern1Index++];
             payloadStr = "";
@@ -392,6 +428,34 @@ namespace LightDriverMQTT
         {
             frameDelay = (int)nUD_SetDelay.Value;
             delayTimer.Interval = frameDelay;
+        }
+
+        private async void button1_Click(object sender, EventArgs e)
+        {
+            if (clickCount[0] > 15)
+            {
+                clickCount[0] = 0;
+
+            }
+            curPattern[0] = (ushort)((1 << (clickCount[0] +1)) -1);
+            clickCount[0]++;
+            txt_PatternToPublish.Text = curPattern[0].ToString("B16") + " " + curPattern[1].ToString("B16") + " " + curPattern[2].ToString("B16") + " ";
+            System.Diagnostics.Debug.WriteLine("Publishing>" + txt_PatternToPublish.Text + "<");
+            // the timer would overwrite the pattern on its next tick
+            delayTimer.Enabled = false;
+            btn_StartTimer.Text = "Start Timer";
+            btn_StartTimer.BackColor = Color.Red;
+
+            try
+            {
+                await client.PublishAsync("MQTTXMAS/Command", txt_PatternToPublish.Text);
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine("Publish failed: " + ex.Message);
+                ConnectionLost();
+            }
+
         }
     }
 }

@@ -36,6 +36,9 @@
             nUD_SetDelay = new NumericUpDown();
             label1 = new Label();
             txt_PatternToPublish = new TextBox();
+            button1 = new Button();
+            button2 = new Button();
+            button3 = new Button();
             ((System.ComponentModel.ISupportInitialize)nUD_SetDelay).BeginInit();
             SuspendLayout();
             // 
@@ -105,12 +108,43 @@
             txt_PatternToPublish.TabIndex = 5;
             txt_PatternToPublish.Text = "0000000000000000 0000000000000000 0000000000000000";
             // 
+            // button1
+            // 
+            button1.Location = new Point(164, 149);
+            button1.Name = "button1";
+            button1.Size = new Size(112, 34);
+            button1.TabIndex = 6;
+            button1.Text = "button1";
+            button1.UseVisualStyleBackColor = true;
+            button1.Click += button1_Click;
+            // 
+            // button2
+            // 
+            button2.Location = new Point(351, 149);
+            button2.Name = "button2";
+            button2.Size = new Size(112, 34);
+            button2.TabIndex = 7;
+            button2.Text = "button2";
+            button2.UseVisualStyleBackColor = true;
+            // 
+            // button3
+            // 
+            button3.Location = new Point(533, 149);
+            button3.Name = "button3";
+            button3.Size = new Size(112, 34);
+            button3.TabIndex = 8;
+            button3.Text = "button3";
+            button3.UseVisualStyleBackColor = true;
+            // 
             // Form1
             // 
             AcceptButton = btn_PublishPattern;
             AutoScaleDimensions = new SizeF(10F, 25F);
             AutoScaleMode = AutoScaleMode.Font;
             ClientSize = new Size(800, 450);
+            Controls.Add(button3);
+            Controls.Add(button2);
+            Controls.Add(button1);
             Controls.Add(txt_PatternToPublish);
             Controls.Add(label1);
             Controls.Add(nUD_SetDelay);
@@ -133,5 +167,8 @@
         private NumericUpDown nUD_SetDelay;
         private Label label1;
         private TextBox txt_PatternToPublish;
+        private Button button1;
+        private Button button2;
+        private Button button3;
     }
 }
