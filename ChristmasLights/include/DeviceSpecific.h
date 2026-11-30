@@ -63,22 +63,16 @@ String subscribed_topic[MAX_SUBSCRIBE] =  { "MQTTXMAS/Command" };
 String published_topic[MAX_PUBLISH] = { "MQTTXMAS/LastUpdate",
                                         "MQTTXMAS/BootTime"
  };
-// SX1509 I/O expander
-#define ACTIVE_BOARDS 1
-#define DEFINED_BOARDS 2
+// SX1509 I/O expander - one board, its address is found at startup (FindSX1509())
 #define DEFINED_OUTPUTS 16
- SX1509 io[DEFINED_BOARDS];                                  // Create an SX1509 objects
-byte SX1509_ADDRESS[DEFINED_BOARDS] = {0x3E, 0x3F};         // SX1509 I2C addresses - defaults, can be changed on the setup page
-bool sx1509Ok[DEFINED_BOARDS] = {false, false};              // board answered at its address in SetupSensors()
+SX1509 io;
+byte sx1509Address = 0;    // address the board answered at, 0 = not found
+bool sx1509Ok = false;     // board found and initialized in SetupSensors()
 #define SX1509_REG_DATA_B 0x10   // RegDataB (pins 15-8), RegDataA (pins 7-0) follows at 0x11 - UpdateLights() writes both at once
 #define SX1509_VALID_COUNT 4
 const byte SX1509_VALID_ADDRESS[SX1509_VALID_COUNT] = {0x3E, 0x3F, 0x70, 0x71}; // set by the ADDR jumpers
-#define sx1509AddressPathFmt "/sxAddr%d.txt"   // saved from the setup page, one file per board
-#define PARAM_SX1509_ADDRESS_FMT "sx1509_addr%d" // setup page field name, one per board
-const byte SX1509_LED_PIN[DEFINED_BOARDS][DEFINED_OUTPUTS] = {           // pin indexes
-    {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}, // SX1509 #1 pins
-    {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15} // SX1509 #2 pins
-};
+#define sx1509OldAddressPath "/sxAddr0.txt"   // address file from the old setup page setting - deleted at startup
+const byte SX1509_LED_PIN[DEFINED_OUTPUTS] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}; // output index -> SX1509 pin
 // add defines here to avoid remembering what the index means - optional
 #define PUBLISH_TIME 0
 #define BOOT_TIME 1

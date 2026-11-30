@@ -62,9 +62,7 @@ void LowPower_Release();
 void LowPower_Idle();
 void SetupSensors();
 bool ReadSensors();
-bool ParseSX1509Address(String value, byte &address);
-void LoadSX1509Addresses();
-void SaveSX1509Addresses();
+byte FindSX1509();
 // handle subscribed messages
 void MQTT_Callback(char* topic, byte* payload, unsigned int length) 
 { 
@@ -121,7 +119,7 @@ void MQTT_Callback(char* topic, byte* payload, unsigned int length)
   UpdateLights(payloadStr[messageSegment]);
 }
 //
-// set all 16 outputs from a 16 character '0'/'1' string - first character is SX1509_LED_PIN[0][0]
+// set all 16 outputs from a 16 character '0'/'1' string - first character is SX1509_LED_PIN[0]
 // outputs are active low ('1' = on = LOW). Builds the whole port value and writes RegDataB/RegDataA
 // in one I2C transaction - io.digitalWrite() costs 3 I2C transactions per pin (read direction,
 // read data, write data), 48 per update. All 16 pins are outputs (SetupSensors) so writing the
@@ -129,19 +127,19 @@ void MQTT_Callback(char* topic, byte* payload, unsigned int length)
 //
 void UpdateLights(String payloadStr)
 {
-  if(!sx1509Ok[0])
+  if(!sx1509Ok)
   {
-    return;   // board didn't answer at its address - see the setup page
+    return;   // no SX1509 found at startup - see the setup page
   }
   uint16_t portData = 0xFFFF;   // all off
   for(int idx = 0; idx < DEFINED_OUTPUTS; idx++)
   {
     if(payloadStr.charAt(idx) == '1')
     {
-      portData &= ~(1u << SX1509_LED_PIN[0][idx]);
+      portData &= ~(1u << SX1509_LED_PIN[idx]);
     }
   }
-  Wire.beginTransmission(SX1509_ADDRESS[0]);
+  Wire.beginTransmission(sx1509Address);
   Wire.write(SX1509_REG_DATA_B);       // pins 15-8, the SX1509 auto-increments to RegDataA (pins 7-0)
   Wire.write((uint8_t)(portData >> 8));
   Wire.write((uint8_t)(portData & 0xFF));
@@ -190,7 +188,7 @@ void setup()
     #endif
     oledString[0] = "LITTLEFS Mount Failed";
     RefreshOLED(1);
-    SetupSensors();   // default SX1509 addresses
+    SetupSensors();
     return;
   }
 
@@ -198,7 +196,7 @@ void setup()
   // creates homepage with credential info
   LoadCredentials();
 
-  // after LoadCredentials() so the SX1509 addresses from the setup page are used
+  // finds the SX1509, then rewrites the setup page (written by LoadCredentials()) with its address
   SetupSensors();
 
   if(strlen(mqtt_server.c_str()) == 0)
@@ -754,7 +752,11 @@ void LoadCredentials()
   #ifdef DEBUG_VERBOSE
     Serial.printf("Message segment: %d\n", messageSegment);
   #endif
-  LoadSX1509Addresses();
+  // the SX1509 address used to be a setup page setting - it's found at startup now
+  if(LittleFS.exists(sx1509OldAddressPath))
+  {
+    LittleFS.remove(sx1509OldAddressPath);
+  }
   LITTLEFS_ReadFile(LittleFS, "/wifimanager.html");
   #ifdef DEBUG_EXTRA_VERBOSE
     Serial.print("SSID: ");
@@ -860,25 +862,16 @@ void WriteHTML()
     }
   }
   LITTLEFS_AppendFile(LittleFS, pagePath, "            </select><br>");
-  for(int brdIdx = 0; brdIdx < ACTIVE_BOARDS; brdIdx++)
+  // read only - the address is found at startup
+  if(sx1509Ok)
   {
-    char paramName[24];
-    sprintf(paramName, PARAM_SX1509_ADDRESS_FMT, brdIdx);
-    sprintf(tmpStr, "			<label for=\"%s\">SX1509 #%d I2C address</label>", paramName, brdIdx + 1);
-    LITTLEFS_AppendFile(LittleFS, pagePath, tmpStr);
-    sprintf(tmpStr, "            <select id=\"%s\" name=\"%s\">", paramName, paramName);
-    LITTLEFS_AppendFile(LittleFS, pagePath, tmpStr);
-    for(int addrIdx = 0; addrIdx < SX1509_VALID_COUNT; addrIdx++)
-    {
-      sprintf(tmpStr, "              <option value=\"0x%02X\"%s>0x%02X</option>",
-              SX1509_VALID_ADDRESS[addrIdx],
-              (SX1509_VALID_ADDRESS[addrIdx] == SX1509_ADDRESS[brdIdx]) ? " selected" : "",
-              SX1509_VALID_ADDRESS[addrIdx]);
-      LITTLEFS_AppendFile(LittleFS, pagePath, tmpStr);
-    }
-    sprintf(tmpStr, "            </select>%s<br>", sx1509Ok[brdIdx] ? "" : " (not responding)");
-    LITTLEFS_AppendFile(LittleFS, pagePath, tmpStr);
+    sprintf(tmpStr, "			<div>SX1509 found at I2C address 0x%02X</div>", sx1509Address);
   }
+  else
+  {
+    strcpy(tmpStr, "			<div>SX1509 not found at 0x3E, 0x3F, 0x70 or 0x71 - check wiring and power, then restart</div>");
+  }
+  LITTLEFS_AppendFile(LittleFS, pagePath, tmpStr);
 
   LITTLEFS_AppendFile(LittleFS, pagePath, "			<hr/>");
   LITTLEFS_AppendFile(LittleFS, pagePath, "			<div>Time zone and DST offsets (hours)</div>");
@@ -973,16 +966,6 @@ void ApplyPendingSettings()
         messageSegment = constrain(segStr.toInt(), 0, MESSAGE_SEGMENTS - 1);
       }
     }
-    else if (name.startsWith("sx1509_addr"))
-    {
-      int brdIdx = name.substring(11).toInt();
-      byte address;
-      // invalid or out of range values keep the current address
-      if((brdIdx >= 0) && (brdIdx < ACTIVE_BOARDS) && ParseSX1509Address(value, address))
-      {
-        SX1509_ADDRESS[brdIdx] = address;
-      }
-    }
     #ifdef DEBUG_EXTRA_VERBOSE
       Serial.printf("%s %s\n", name.c_str(), name.indexOf("pass") >= 0 ? "(hidden)" : value.c_str());
     #endif
@@ -1008,7 +991,6 @@ void SaveCredentials()
   LITTLEFS_WriteFile(LittleFS, mqtt_passwordPath, mqtt_password.c_str());
   sprintf(tmpStr, "%d", messageSegment);
   LITTLEFS_WriteFile(LittleFS, messageSegmentPath, tmpStr);
-  SaveSX1509Addresses();
   #ifdef DEBUG_EXTRA_VERBOSE
     Serial.print("SSID set to: ");
     Serial.println(WIFI_SSID);
@@ -1459,101 +1441,66 @@ void SetupSensors()
     }
     Serial.printf("  (%d found)\n", found);
   #endif
-  // Call io.begin(<address>) to initialize the SX1509. If it
-  // successfully communicates, it'll return 1.
-  bool allOk = true;
-  for(int brdIdx = 0; brdIdx < ACTIVE_BOARDS; brdIdx++)
+  sx1509Address = FindSX1509();
+  sx1509Ok = (sx1509Address != 0);
+  if (!sx1509Ok)
   {
-    sx1509Ok[brdIdx] = io[brdIdx].begin(SX1509_ADDRESS[brdIdx]);
-    if (!sx1509Ok[brdIdx])
-    {
-      // don't hang here - the address is set from the setup page, so WiFi and the
-      // setup page have to keep running to be able to fix a wrong one
-      #ifdef DEBUG_VERBOSE
-        Serial.printf("Failed to communicate with SX1509 at address 0x%X.\n", SX1509_ADDRESS[brdIdx]);
-      #endif
-      sprintf(tmpStr, "SX1509 0x%X failed", SX1509_ADDRESS[brdIdx]);
-      oledString[0] = tmpStr;
-      RefreshOLED(1);
-      allOk = false;
-      continue;
-    }
+    // don't hang here - WiFi, MQTT and the setup page keep running, the lights just do nothing
     #ifdef DEBUG_VERBOSE
-      Serial.printf("Initializing output pins for SX1509 at address 0x%X.\n", SX1509_ADDRESS[brdIdx]);
+      Serial.println("No SX1509 found at 0x3E, 0x3F, 0x70 or 0x71.");
+    #endif
+    oledString[2] = "SX1509 not found";
+    RefreshOLED(1);
+  }
+  else
+  {
+    #ifdef DEBUG_VERBOSE
+      Serial.printf("Initializing output pins for SX1509 at address 0x%X.\n", sx1509Address);
     #endif
     for(int pinIdx = 0; pinIdx < DEFINED_OUTPUTS; pinIdx++)
     {
       #ifdef DEBUG_VERBOSE
         Serial.printf("\tInitializing pin %d\n", pinIdx);
       #endif
-      io[brdIdx].pinMode(SX1509_LED_PIN[brdIdx][pinIdx], OUTPUT);
-      io[brdIdx].digitalWrite(SX1509_LED_PIN[brdIdx][pinIdx], LOW);
+      io.pinMode(SX1509_LED_PIN[pinIdx], OUTPUT);
+      io.digitalWrite(SX1509_LED_PIN[pinIdx], LOW);
       delay(100);
-      io[brdIdx].digitalWrite(SX1509_LED_PIN[brdIdx][pinIdx], HIGH);
+      io.digitalWrite(SX1509_LED_PIN[pinIdx], HIGH);
     }
-    
+    sprintf(tmpStr, "SX1509 0x%X OK", sx1509Address);
+    oledString[2] = tmpStr;
+    RefreshOLED(1);
   }
-  #ifdef DEBUG_VERBOSE
-    if(allOk)
-    {
-      Serial.println("SX1509 communication OK!");
-    }
-  #endif
-  (void)allOk;   // only read by the debug output
-  // page was written by LoadCredentials() before the boards were checked - rewrite it with their status
+  // page was written by LoadCredentials() before the board was found - rewrite it with its address
   WriteHTML();
 }
 //
-// SX1509 address from the setup page or a saved file - accepts "0x3E" or "62",
-// only addresses the SX1509 ADDR jumpers can select
+// find the SX1509 at whichever address its ADDR jumpers select. Only an address that ACKs is
+// passed to io.begin(), which resets the chip and checks a register's power-on value, so another
+// device at 0x70/0x71 (e.g. an I2C mux) isn't mistaken for it. Returns the address, 0 = not found
 //
-bool ParseSX1509Address(String value, byte &address)
+byte FindSX1509()
 {
-  value.trim();
-  if(value.length() == 0)
-  {
-    return false;
-  }
-  long parsed = strtol(value.c_str(), NULL, 0);
   for(int addrIdx = 0; addrIdx < SX1509_VALID_COUNT; addrIdx++)
   {
-    if(parsed == SX1509_VALID_ADDRESS[addrIdx])
+    byte addr = SX1509_VALID_ADDRESS[addrIdx];
+    Wire.beginTransmission(addr);
+    if(Wire.endTransmission() != 0)
     {
-      address = (byte)parsed;
-      return true;
+      continue;   // nothing at this address
     }
-  }
-  return false;
-}
-void LoadSX1509Addresses()
-{
-  char path[24];
-  for(int brdIdx = 0; brdIdx < ACTIVE_BOARDS; brdIdx++)
-  {
-    sprintf(path, sx1509AddressPathFmt, brdIdx);
-    if(LittleFS.exists(path))
+    if(io.begin(addr))
     {
-      byte address;
-      if(ParseSX1509Address(LITTLEFS_ReadFile(LittleFS, path), address))
-      {
-        SX1509_ADDRESS[brdIdx] = address;
-      }
+      #ifdef DEBUG_VERBOSE
+        Serial.printf("SX1509 found at 0x%02X\n", addr);
+      #endif
+      return addr;
     }
     #ifdef DEBUG_VERBOSE
-      Serial.printf("SX1509 #%d address: 0x%X\n", brdIdx + 1, SX1509_ADDRESS[brdIdx]);
+      Serial.printf("0x%02X answered but isn't an SX1509\n", addr);
     #endif
   }
-}
-void SaveSX1509Addresses()
-{
-  char path[24];
-  char addrStr[8];
-  for(int brdIdx = 0; brdIdx < ACTIVE_BOARDS; brdIdx++)
-  {
-    sprintf(path, sx1509AddressPathFmt, brdIdx);
-    sprintf(addrStr, "0x%02X", SX1509_ADDRESS[brdIdx]);
-    LITTLEFS_WriteFile(LittleFS, path, addrStr);
-  }
+  return 0;
 }
 //
 // read sensors - fill in published_payload[] and return true if anything changed

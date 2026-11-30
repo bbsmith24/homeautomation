@@ -37,7 +37,7 @@ ESP-IDF won't build from a path containing spaces, so keep this repo in a folder
 ```
 1010101010101010 0000000011111111 1111111111111111
 ```
-Each controller uses only the field picked by **Message segment** on its setup page (first, second or third) and ignores the other two. The first character drives output 0. All 16 outputs are written to the SX1509 in one I2C transaction, so a pattern changes at once. The setup page also sets each SX1509's I2C address (`0x3E`, `0x3F`, `0x70` or `0x71`, set by the board's ADDR jumpers) and shows "(not responding)" if no board answers there.
+Each controller uses only the field picked by **Message segment** on its setup page (first, second or third) and ignores the other two. The first character drives output 0. All 16 outputs are written to the SX1509 in one I2C transaction, so a pattern changes at once. There is one SX1509, and its I2C address (`0x3E`, `0x3F`, `0x70` or `0x71`, set by the board's ADDR jumpers) is found at startup, so the jumpers need no matching setting. The OLED and setup page show the address found, or "SX1509 not found"; after fixing the wiring, restart the controller.
 
 `LightDriverMQTT` publishes those commands from a PC. It connects to the broker, reconnects automatically, can run a built-in test pattern on a timer, and can publish a pattern you type in. To build it:
 1. Copy `LightDriverMQTT/LightDriverMQTT/Secrets.example.cs` to `Secrets.cs` in the same folder and fill in the broker address, port, user and password. `Secrets.cs` is git-ignored.
