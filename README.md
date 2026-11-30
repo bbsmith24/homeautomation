@@ -65,6 +65,28 @@ The SX1509 outputs sink the inputs of active-low 5 V relay modules. Each relay c
 1. Copy `LightDriverMQTT/LightDriverMQTT/Secrets.example.cs` to `Secrets.cs` in the same folder and fill in the broker address, port, user and password. `Secrets.cs` is git-ignored.
 2. Open `LightDriverMQTT/LightDriverMQTT.slnx` in Visual Studio and run it.
 
+## StairLights_V5: powering the LED strip
+
+`StairLights_V5` drives a 14-pixel WS2812 strip (`NUMPIXELS` in `include/StairLights_V5.h`) from GPIO 25 (`NEO_PIN`, D2 on the FireBeetle). Each pixel draws up to about 60 mA at full white and full brightness, so the strip can draw about 0.85 A, plus up to about 0.5 A for the ESP32 during WiFi bursts.
+
+**Don't run the strip from the FireBeetle's 5V/VCC pin.** That current would come in through the board's USB connector and its protection parts, and the 5 V sags. Symptoms are wrong or flickering colours at high brightness, or the ESP32 resetting when the strip goes bright. As with the ChristmasLights relays, a bigger USB power supply doesn't fix this.
+
+**Use one 5 V supply rated about 2 A, wired separately to each board:**
+```
+5 V supply (+) --+-- strip 5V
+                 +-- FireBeetle 5V/VCC pin
+5 V supply (-) --+-- strip GND
+                 +-- FireBeetle GND
+
+GPIO 25 (D2) ---[ 330 ohm ]--- strip DIN
+```
+- The grounds must be connected, so the data signal has a reference.
+- Put a 300-500 ohm resistor in the data line, close to the strip's DIN. It damps ringing and protects the first pixel.
+- Put a capacitor of about 1000 uF (6.3 V or higher) across the strip's 5V and GND, at the strip. It covers the current surge when the strip switches on or goes bright.
+- Connect power before data: don't feed the data line while the strip has no power.
+- The ESP32's 3.3 V data signal is below the WS2812's guaranteed logic-high level at 5 V. It usually works over a short wire. For a long data wire, or if the first pixel misbehaves, add a 74AHCT125 (or similar) level shifter powered from 5 V.
+- **Don't plug in USB while the board is powered from its 5V/VCC pin,** unless you've checked the board has a diode between USB and 5 V. Update over OTA (`http://<device-ip>/update`), or unplug the 5 V supply before connecting USB.
+
 ## MQTT broker: Raspberry Pi (openHABian)
 
 The broker is Mosquitto on the openHABian Raspberry Pi, which also runs OpenHAB.
