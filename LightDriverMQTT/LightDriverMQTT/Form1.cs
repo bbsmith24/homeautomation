@@ -432,12 +432,15 @@ namespace LightDriverMQTT
 
         private async void button1_Click(object sender, EventArgs e)
         {
-            if (clickCount[0] > 15)
+            if (clickCount[0] > 16)
             {
                 clickCount[0] = 0;
-
+                curPattern[0] = 0;
             }
-            curPattern[0] = (ushort)((1 << (clickCount[0] +1)) -1);
+            else
+            {
+                curPattern[0] = (ushort)((1 << (16 - clickCount[0])));
+            }
             clickCount[0]++;
             txt_PatternToPublish.Text = curPattern[0].ToString("B16") + " " + curPattern[1].ToString("B16") + " " + curPattern[2].ToString("B16") + " ";
             System.Diagnostics.Debug.WriteLine("Publishing>" + txt_PatternToPublish.Text + "<");
