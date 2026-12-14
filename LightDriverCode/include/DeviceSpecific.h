@@ -11,6 +11,19 @@
 #define FW_VERSION "1.0.0"
 #define DEVICE_NAME "LightDriverCode"
 
+// ----- OTA access point -----
+// WiFi never joins a network - the controller runs its own access point, named DEVICE_NAME plus
+// the last 4 hex digits of its MAC so several controllers don't clash. Join it from a phone or
+// laptop and go to http://192.168.42.99/update (any other page redirects there)
+String WIFI_HOSTNAME = DEVICE_NAME;   // suffix added in setup()
+IPAddress apIP(192, 168, 42, 99);
+IPAddress apGateway(192, 168, 42, 99);
+IPAddress apSubnet(255, 255, 255, 0);
+#define DNS_PORT 53
+DNSServer dnsServer;          // captive portal - every DNS name resolves here so the page opens automatically
+AsyncWebServer server(80);    // Server on port 80 (HTTP)
+unsigned long ota_progress_millis = 0;
+
 // ----- pattern -----
 // The MQTT version took a 3 x 16 bit command for all controllers ("MQTTXMAS/Command") and each
 // controller drove its 16 lights from one of the three words, picked on its setup page.

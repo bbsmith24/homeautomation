@@ -3,15 +3,21 @@
     By: Brian Smith
     License: This code is public domain but you buy me a beer if you use this and we meet someday (Beerware License).
 
-    Copy of ChristmasLights with WiFi, MQTT, the setup page and OTA removed. Instead of taking
+    Copy of ChristmasLights with MQTT and the setup page removed. Instead of taking
     "MQTTXMAS/Command" messages, loop() plays pattern1 (DeviceSpecific.h) over and over.
     MESSAGE_SEGMENT (DeviceSpecific.h) picks which of each step's 3 words this controller shows.
+    WiFi only runs the access point for ElegantOTA updates (StartAP()) - it never joins a network.
 
 */
 //#define DEBUG_VERBOSE
 #define USE_DISPLAY
 
 #include <Arduino.h>
+#include <WiFi.h>               //
+#include <DNSServer.h>          // captive portal DNS for the OTA access point
+#include <ESPAsyncWebServer.h>  // https://github.com/me-no-dev/ESPAsyncWebServer
+// async mode is set by -D ELEGANTOTA_USE_ASYNC_WEBSERVER=1 in platformio.ini
+#include <ElegantOTA.h>         // https://github.com/ayushsharma82/ElegantOTA
 #include <Wire.h>               //
 #include <Adafruit_GFX.h>       // https://github.com/adafruit/Adafruit-GFX-Library
 #include <Adafruit_SSD1306.h>   // https://github.com/adafruit/Adafruit_SSD1306
@@ -24,6 +30,11 @@ void SetupSensors();
 byte FindSX1509();
 byte WriteSX1509Data(uint16_t portData);
 void CheckSX1509Pins(uint16_t portData, byte writeErr);
+void StartAP();
+void OTA_Setup();
+void onOTAStart();
+void onOTAProgress(size_t current, size_t final);
+void onOTAEnd(bool success);
 
 // pattern playback state
 size_t patternStep = 0;               // step currently shown
@@ -216,6 +227,10 @@ void setup()
     Serial.printf("[Pattern] pattern1: %u steps, showing segment %d\n", (unsigned)PATTERN1_STEPS, MESSAGE_SEGMENT);
   #endif
 
+  // OTA access point - no network connection is attempted
+  StartAP();
+  OTA_Setup();
+
   // first step now, PlayPattern() takes it from here
   patternStep = 0;
   stepStartMillis = millis();
@@ -227,7 +242,83 @@ void setup()
 void loop()
 {
   PlayPattern();
+  dnsServer.processNextRequest();
+  ElegantOTA.loop();
 }
+// ================================ begin WiFi/OTA functions ================================
+// start the OTA access point, named after the host plus the end of the MAC address. Same
+// access point the MQTT version falls back to, but there's no station mode to try first
+void StartAP()
+{
+  uint8_t mac[6];
+  WiFi.macAddress(mac);
+  sprintf(tmpStr, "%s-%02X%02X", DEVICE_NAME, mac[4], mac[5]);
+  WIFI_HOSTNAME = tmpStr;
+  WiFi.mode(WIFI_AP);
+  WiFi.softAP(WIFI_HOSTNAME.c_str());
+  WiFi.softAPConfig(apIP, apGateway, apSubnet);
+  // answer every DNS lookup with our address so the OTA page opens automatically
+  dnsServer.start(DNS_PORT, "*", apIP);
+  #ifdef DEBUG_VERBOSE
+    Serial.print("[WiFi] AP mode, connect to ");
+    Serial.print(WIFI_HOSTNAME);
+    Serial.print(" and go to http://");
+    Serial.print(WiFi.softAPIP());
+    Serial.println("/update");
+  #endif
+  // line 0 shows the AP name, line 1 where to go - lines 2 and 3 stay SX1509 and pin status
+  oledString[0] = WIFI_HOSTNAME;
+  sprintf(tmpStr, "%s/update", WiFi.softAPIP().toString().c_str());
+  oledString[1] = tmpStr;
+  RefreshOLED(1);
+}
+// ElegantOTA serves /update - everything else redirects there
+void OTA_Setup()
+{
+  server.onNotFound([](AsyncWebServerRequest *request)
+  {
+    request->redirect("http://" + apIP.toString() + "/update");
+  });
+  ElegantOTA.begin(&server);    // Start ElegantOTA
+  ElegantOTA.onStart(onOTAStart);
+  ElegantOTA.onProgress(onOTAProgress);
+  ElegantOTA.onEnd(onOTAEnd);
+  server.begin();
+}
+void onOTAStart()
+{
+  #ifdef DEBUG_VERBOSE
+    Serial.println("OTA update started!");
+  #endif
+  oledString[1] = "OTA update...";
+  RefreshOLED(1);
+}
+//
+// Log OTA progress
+//
+void onOTAProgress(size_t current, size_t final)
+{
+  // Log every 1 second
+  if (millis() - ota_progress_millis > 1000)
+  {
+    ota_progress_millis = millis();
+    #ifdef DEBUG_VERBOSE
+      Serial.printf("OTA Progress Current: %u bytes, Final: %u bytes\n", current, final);
+    #endif
+  }
+}
+//
+// Log when OTA has finished - ElegantOTA restarts the ESP32 after a good update
+//
+void onOTAEnd(bool success)
+{
+  #ifdef DEBUG_VERBOSE
+    Serial.println(success ? "OTA update finished successfully!" : "There was an error during OTA update!");
+  #endif
+  oledString[1] = success ? "OTA done, restart" : "OTA failed";
+  RefreshOLED(1);
+}
+// ================================ end WiFi/OTA functions ================================
 // ================================ begin OLED display functions ================================
 // update OLED display
 void RefreshOLED(int fontSize)
