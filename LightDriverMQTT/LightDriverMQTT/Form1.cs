@@ -9,8 +9,27 @@ using System.Text;
 
 namespace LightDriverMQTT
 {
+
     public partial class Form1 : Form
     {
+        ushort LED_00_1 = 0b0000000000000000;
+        ushort LED_01_1 = 0b1000000000000000;
+        ushort LED_02_1 = 0b0100000000000000;
+        ushort LED_03_1 = 0b0010000000000000;
+        ushort LED_04_1 = 0b0001000000000000;
+        ushort LED_05_1 = 0b0000100000000000;
+        ushort LED_06_1 = 0b0000010000000000;
+        ushort LED_07_1 = 0b0000001000000000;
+        ushort LED_08_1 = 0b0000000100000000;
+        ushort LED_09_1 = 0b0000000000000001;
+        ushort LED_10_1 = 0b0000000000000010;
+        ushort LED_11_1 = 0b0000000000000100;
+        ushort LED_12_1 = 0b0000000000001000;
+        ushort LED_13_1 = 0b0000000000010000;
+        ushort LED_14_1 = 0b0000000000100000;
+        ushort LED_15_1 = 0b0000000001000000;
+        ushort LED_16_1 = 0b0000000010000000;
+
         UInt16[] messageVal = { 0x0000, 0x0000, 0xFFFF };
 
         int frameDelay = 100;
@@ -25,7 +44,7 @@ namespace LightDriverMQTT
         bool connecting;         // a connect attempt is in progress
         bool closing;            // form is closing - stop reconnecting
         int pattern1Index = 0;
-        int pattern1Length = 64;    
+        int pattern1Length = 64;
         ushort[] pattern1 = { 0b0000000000000001,
                               0b0000000000000010,
                               0b0000000000000100,
@@ -282,7 +301,7 @@ namespace LightDriverMQTT
             }
             //payloadStr = payloadStr.TrimEnd();   // remove the trailing space
             txt_PatternToPublish.Text = payloadStr;   // show it tidied up
-            System.Diagnostics.Debug.WriteLine("Publishing>" + payloadStr + "<");
+            //System.Diagnostics.Debug.WriteLine("Publishing>" + payloadStr + "<");
             // the timer would overwrite the pattern on its next tick
             delayTimer.Enabled = false;
             btn_StartTimer.Text = "Start Timer";
@@ -353,7 +372,7 @@ namespace LightDriverMQTT
 
             try
             {
-                System.Diagnostics.Debug.WriteLine("Publishing>" + payloadStr + "<");
+                //System.Diagnostics.Debug.WriteLine("Publishing>" + payloadStr + "<");
                 await client.PublishAsync("MQTTXMAS/Command", payloadStr);
             }
             catch (Exception ex)
@@ -443,7 +462,7 @@ namespace LightDriverMQTT
             }
             clickCount[0]++;
             txt_PatternToPublish.Text = curPattern[0].ToString("B16") + " " + curPattern[1].ToString("B16") + " " + curPattern[2].ToString("B16") + " ";
-            System.Diagnostics.Debug.WriteLine("Publishing>" + txt_PatternToPublish.Text + "<");
+            //System.Diagnostics.Debug.WriteLine("Publishing>" + txt_PatternToPublish.Text + "<");
             // the timer would overwrite the pattern on its next tick
             delayTimer.Enabled = false;
             btn_StartTimer.Text = "Start Timer";
@@ -458,7 +477,367 @@ namespace LightDriverMQTT
                 System.Diagnostics.Debug.WriteLine("Publish failed: " + ex.Message);
                 ConnectionLost();
             }
+        }
 
+        private void Form1_Load(object sender, EventArgs e)
+        {
+
+        }
+        private async void SendPattern(string pattern)
+        {
+            txt_PatternToPublish.Text = pattern;
+            //System.Diagnostics.Debug.WriteLine("Publishing>" + txt_PatternToPublish.Text + "<");
+            // the timer would overwrite the pattern on its next tick
+            delayTimer.Enabled = false;
+            btn_StartTimer.Text = "Start Timer";
+            btn_StartTimer.BackColor = Color.Red;
+            try
+            {
+                await client.PublishAsync("MQTTXMAS/Command", txt_PatternToPublish.Text);
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine("Publish failed: " + ex.Message);
+                ConnectionLost();
+            }
+        }
+        private void AllGray() 
+        {
+            btn_LED_0_01.BackColor = Color.Gray;
+            btn_LED_0_02.BackColor = Color.Gray;
+            btn_LED_0_03.BackColor = Color.Gray;
+            btn_LED_0_04.BackColor = Color.Gray;
+            btn_LED_0_05.BackColor = Color.Gray;
+            btn_LED_0_06.BackColor = Color.Gray;
+            btn_LED_0_07.BackColor = Color.Gray;
+            btn_LED_0_08.BackColor = Color.Gray;
+            btn_LED_0_09.BackColor = Color.Gray;
+            btn_LED_0_10.BackColor = Color.Gray;
+            btn_LED_0_11.BackColor = Color.Gray;
+            btn_LED_0_12.BackColor = Color.Gray;
+            btn_LED_0_13.BackColor = Color.Gray;
+            btn_LED_0_14.BackColor = Color.Gray;
+            btn_LED_0_15.BackColor = Color.Gray;
+            btn_LED_0_16.BackColor = Color.Gray;
+        }
+        private async void btn_LED_0_01_Click(object sender, EventArgs e)
+        {
+            AllGray();
+            if (btn_LED_0_01.BackColor == Color.Red)
+            {
+                btn_LED_0_01.BackColor = Color.Gray;
+                txt_PatternToPublish.Text = LED_00_1.ToString("B16") + " " + curPattern[1].ToString("B16") + " " + curPattern[2].ToString("B16") + " ";
+            }
+            else
+            {
+                btn_LED_0_01.BackColor = Color.Red;
+                txt_PatternToPublish.Text = LED_01_1.ToString("B16") + " " + curPattern[1].ToString("B16") + " " + curPattern[2].ToString("B16") + " ";
+            }
+            delayTimer.Enabled = false;
+            btn_StartTimer.Text = "Start Timer";
+            btn_StartTimer.BackColor = Color.Red;
+            SendPattern(txt_PatternToPublish.Text);
+        }
+
+        private async void btn_LED_0_02_Click(object sender, EventArgs e)
+        {
+            AllGray();
+            if (btn_LED_0_02.BackColor == Color.Red)
+            {
+                btn_LED_0_02.BackColor = Color.Gray;
+                txt_PatternToPublish.Text = LED_00_1.ToString("B16") + " " + curPattern[1].ToString("B16") + " " + curPattern[2].ToString("B16") + " ";
+            }
+            else
+            {
+                btn_LED_0_02.BackColor = Color.Red;
+                txt_PatternToPublish.Text = LED_02_1.ToString("B16") + " " + curPattern[1].ToString("B16") + " " + curPattern[2].ToString("B16") + " ";
+            }
+            delayTimer.Enabled = false;
+            btn_StartTimer.Text = "Start Timer";
+            btn_StartTimer.BackColor = Color.Red;
+            SendPattern(txt_PatternToPublish.Text);
+        }
+
+        private async void btn_LED_0_03_Click(object sender, EventArgs e)
+        {
+            AllGray();
+            if (btn_LED_0_03.BackColor == Color.Red)
+            {
+                btn_LED_0_03.BackColor = Color.Gray;
+                txt_PatternToPublish.Text = LED_00_1.ToString("B16") + " " + curPattern[1].ToString("B16") + " " + curPattern[2].ToString("B16") + " ";
+            }
+            else
+            {
+                btn_LED_0_03.BackColor = Color.Red;
+                txt_PatternToPublish.Text = LED_03_1.ToString("B16") + " " + curPattern[1].ToString("B16") + " " + curPattern[2].ToString("B16") + " ";
+            }
+            delayTimer.Enabled = false;
+            btn_StartTimer.Text = "Start Timer";
+            btn_StartTimer.BackColor = Color.Red;
+            SendPattern(txt_PatternToPublish.Text);
+        }
+
+        private async void btn_LED_0_04_Click(object sender, EventArgs e)
+        {
+            AllGray();
+            if (btn_LED_0_04.BackColor == Color.Red)
+            {
+                btn_LED_0_04.BackColor = Color.Gray;
+                txt_PatternToPublish.Text = LED_00_1.ToString("B16") + " " + curPattern[1].ToString("B16") + " " + curPattern[2].ToString("B16") + " ";
+            }
+            else
+            {
+                btn_LED_0_04.BackColor = Color.Red;
+                txt_PatternToPublish.Text = LED_04_1.ToString("B16") + " " + curPattern[1].ToString("B16") + " " + curPattern[2].ToString("B16") + " ";
+            }
+            delayTimer.Enabled = false;
+            btn_StartTimer.Text = "Start Timer";
+            btn_StartTimer.BackColor = Color.Red;
+            SendPattern(txt_PatternToPublish.Text);
+        }
+
+        private async void btn_LED_0_05_Click(object sender, EventArgs e)
+        {
+            AllGray();
+            if (btn_LED_0_05.BackColor == Color.Red)
+            {
+                btn_LED_0_05.BackColor = Color.Gray;
+                txt_PatternToPublish.Text = LED_00_1.ToString("B16") + " " + curPattern[1].ToString("B16") + " " + curPattern[2].ToString("B16") + " ";
+            }
+            else
+            {
+                btn_LED_0_05.BackColor = Color.Red;
+                txt_PatternToPublish.Text = LED_05_1.ToString("B16") + " " + curPattern[1].ToString("B16") + " " + curPattern[2].ToString("B16") + " ";
+            }
+            delayTimer.Enabled = false;
+            btn_StartTimer.Text = "Start Timer";
+            btn_StartTimer.BackColor = Color.Red;
+            SendPattern(txt_PatternToPublish.Text);
+        }
+
+        private async void btn_LED_0_06_Click(object sender, EventArgs e)
+        {
+            AllGray();
+            if (btn_LED_0_06.BackColor == Color.Red)
+            {
+                btn_LED_0_06.BackColor = Color.Gray;
+                txt_PatternToPublish.Text = LED_00_1.ToString("B16") + " " + curPattern[1].ToString("B16") + " " + curPattern[2].ToString("B16") + " ";
+            }
+            else
+            {
+                btn_LED_0_06.BackColor = Color.Red;
+                txt_PatternToPublish.Text = LED_06_1.ToString("B16") + " " + curPattern[1].ToString("B16") + " " + curPattern[2].ToString("B16") + " ";
+            }
+            delayTimer.Enabled = false;
+            btn_StartTimer.Text = "Start Timer";
+            btn_StartTimer.BackColor = Color.Red;
+            SendPattern(txt_PatternToPublish.Text);
+        }
+
+        private async void btn_LED_0_07_Click(object sender, EventArgs e)
+        {
+            AllGray();
+            if (btn_LED_0_07.BackColor == Color.Red)
+            {
+                btn_LED_0_07.BackColor = Color.Gray;
+                txt_PatternToPublish.Text = LED_00_1.ToString("B16") + " " + curPattern[1].ToString("B16") + " " + curPattern[2].ToString("B16") + " ";
+            }
+            else
+            {
+                btn_LED_0_07.BackColor = Color.Red;
+                txt_PatternToPublish.Text = LED_07_1.ToString("B16") + " " + curPattern[1].ToString("B16") + " " + curPattern[2].ToString("B16") + " ";
+            }
+            delayTimer.Enabled = false;
+            btn_StartTimer.Text = "Start Timer";
+            btn_StartTimer.BackColor = Color.Red;
+            SendPattern(txt_PatternToPublish.Text);
+        }
+
+        private async void btn_LED_0_08_Click(object sender, EventArgs e)
+        {
+            AllGray();
+            if (btn_LED_0_08.BackColor == Color.Red)
+            {
+                btn_LED_0_08.BackColor = Color.Gray;
+                txt_PatternToPublish.Text = LED_00_1.ToString("B16") + " " + curPattern[1].ToString("B16") + " " + curPattern[2].ToString("B16") + " ";
+            }
+            else
+            {
+                btn_LED_0_08.BackColor = Color.Red;
+                txt_PatternToPublish.Text = LED_08_1.ToString("B16") + " " + curPattern[1].ToString("B16") + " " + curPattern[2].ToString("B16") + " ";
+            }
+            delayTimer.Enabled = false;
+            btn_StartTimer.Text = "Start Timer";
+            btn_StartTimer.BackColor = Color.Red;
+            SendPattern(txt_PatternToPublish.Text);
+        }
+
+        private async void btn_LED_0_09_Click(object sender, EventArgs e)
+        {
+            AllGray();
+            if (btn_LED_0_09.BackColor == Color.Red)
+            {
+                btn_LED_0_09.BackColor = Color.Gray;
+                txt_PatternToPublish.Text = LED_00_1.ToString("B16") + " " + curPattern[1].ToString("B16") + " " + curPattern[2].ToString("B16") + " ";
+            }
+            else
+            {
+                btn_LED_0_09.BackColor = Color.Red;
+                txt_PatternToPublish.Text = LED_09_1.ToString("B16") + " " + curPattern[1].ToString("B16") + " " + curPattern[2].ToString("B16") + " ";
+            }
+            delayTimer.Enabled = false;
+            btn_StartTimer.Text = "Start Timer";
+            btn_StartTimer.BackColor = Color.Red;
+            SendPattern(txt_PatternToPublish.Text);
+        }
+
+        private async void btn_LED_0_10_Click(object sender, EventArgs e)
+        {
+            AllGray();
+            if (btn_LED_0_10.BackColor == Color.Red)
+            {
+                btn_LED_0_10.BackColor = Color.Gray;
+                txt_PatternToPublish.Text = LED_00_1.ToString("B16") + " " + curPattern[1].ToString("B16") + " " + curPattern[2].ToString("B16") + " ";
+            }
+            else
+            {
+                btn_LED_0_10.BackColor = Color.Red;
+                txt_PatternToPublish.Text = LED_10_1.ToString("B16") + " " + curPattern[1].ToString("B16") + " " + curPattern[2].ToString("B16") + " ";
+            }
+            delayTimer.Enabled = false;
+            btn_StartTimer.Text = "Start Timer";
+            btn_StartTimer.BackColor = Color.Red;
+            SendPattern(txt_PatternToPublish.Text);
+        }
+
+        private async void btn_LED_0_11_Click(object sender, EventArgs e)
+        {
+            AllGray();
+            if (btn_LED_0_11.BackColor == Color.Red)
+            {
+                btn_LED_0_11.BackColor = Color.Gray;
+                txt_PatternToPublish.Text = LED_00_1.ToString("B16") + " " + curPattern[1].ToString("B16") + " " + curPattern[2].ToString("B16") + " ";
+            }
+            else
+            {
+                btn_LED_0_11.BackColor = Color.Red;
+                txt_PatternToPublish.Text = LED_11_1.ToString("B16") + " " + curPattern[1].ToString("B16") + " " + curPattern[2].ToString("B16") + " ";
+            }
+            //System.Diagnostics.Debug.WriteLine("Publishing>" + txt_PatternToPublish.Text + "<");
+            // the timer would overwrite the pattern on its next tick
+            delayTimer.Enabled = false;
+            btn_StartTimer.Text = "Start Timer";
+            btn_StartTimer.BackColor = Color.Red;
+            SendPattern(txt_PatternToPublish.Text);
+        }
+
+        private async void btn_LED_0_12_Click(object sender, EventArgs e)
+        {
+            AllGray();
+            if (btn_LED_0_12.BackColor == Color.Red)
+            {
+                btn_LED_0_12.BackColor = Color.Gray;
+                txt_PatternToPublish.Text = LED_00_1.ToString("B16") + " " + curPattern[1].ToString("B16") + " " + curPattern[2].ToString("B16") + " ";
+            }
+            else
+            {
+                btn_LED_0_12.BackColor = Color.Red;
+                txt_PatternToPublish.Text = LED_12_1.ToString("B16") + " " + curPattern[1].ToString("B16") + " " + curPattern[2].ToString("B16") + " ";
+            }
+            //System.Diagnostics.Debug.WriteLine("Publishing>" + txt_PatternToPublish.Text + "<");
+            // the timer would overwrite the pattern on its next tick
+            delayTimer.Enabled = false;
+            btn_StartTimer.Text = "Start Timer";
+            btn_StartTimer.BackColor = Color.Red;
+            SendPattern(txt_PatternToPublish.Text);
+        }
+
+        private async void btn_LED_0_13_Click(object sender, EventArgs e)
+        {
+            AllGray();
+            if (btn_LED_0_13.BackColor == Color.Red)
+            {
+                btn_LED_0_13.BackColor = Color.Gray;
+                txt_PatternToPublish.Text = LED_00_1.ToString("B16") + " " + curPattern[1].ToString("B16") + " " + curPattern[2].ToString("B16") + " ";
+            }
+            else
+            {
+                btn_LED_0_13.BackColor = Color.Red;
+                txt_PatternToPublish.Text = LED_13_1.ToString("B16") + " " + curPattern[1].ToString("B16") + " " + curPattern[2].ToString("B16") + " ";
+            }
+            //System.Diagnostics.Debug.WriteLine("Publishing>" + txt_PatternToPublish.Text + "<");
+            // the timer would overwrite the pattern on its next tick
+            delayTimer.Enabled = false;
+            btn_StartTimer.Text = "Start Timer";
+            btn_StartTimer.BackColor = Color.Red;
+            SendPattern(txt_PatternToPublish.Text);
+        }
+
+        private async void btn_LED_0_14_Click(object sender, EventArgs e)
+        {
+            AllGray();
+            if (btn_LED_0_14.BackColor == Color.Red)
+            {
+                btn_LED_0_14.BackColor = Color.Gray;
+                txt_PatternToPublish.Text = LED_00_1.ToString("B16") + " " + curPattern[1].ToString("B16") + " " + curPattern[2].ToString("B16") + " ";
+            }
+            else
+            {
+                btn_LED_0_14.BackColor = Color.Red;
+                txt_PatternToPublish.Text = LED_14_1.ToString("B16") + " " + curPattern[1].ToString("B16") + " " + curPattern[2].ToString("B16") + " ";
+            }
+            //System.Diagnostics.Debug.WriteLine("Publishing>" + txt_PatternToPublish.Text + "<");
+            // the timer would overwrite the pattern on its next tick
+            delayTimer.Enabled = false;
+            btn_StartTimer.Text = "Start Timer";
+            btn_StartTimer.BackColor = Color.Red;
+            SendPattern(txt_PatternToPublish.Text);
+        }
+
+        private async void btn_LED_0_15_Click(object sender, EventArgs e)
+        {
+            AllGray();
+            if (btn_LED_0_15.BackColor == Color.Red)
+            {
+                btn_LED_0_15.BackColor = Color.Gray;
+                txt_PatternToPublish.Text = LED_00_1.ToString("B16") + " " + curPattern[1].ToString("B16") + " " + curPattern[2].ToString("B16") + " ";
+            }
+            else
+            {
+                btn_LED_0_15.BackColor = Color.Red;
+                txt_PatternToPublish.Text = LED_15_1.ToString("B16") + " " + curPattern[1].ToString("B16") + " " + curPattern[2].ToString("B16") + " ";
+            }
+            //System.Diagnostics.Debug.WriteLine("Publishing>" + txt_PatternToPublish.Text + "<");
+            // the timer would overwrite the pattern on its next tick
+            //System.Diagnostics.Debug.WriteLine("Publishing>" + txt_PatternToPublish.Text + "<");
+            // the timer would overwrite the pattern on its next tick
+            delayTimer.Enabled = false;
+            btn_StartTimer.Text = "Start Timer";
+            btn_StartTimer.BackColor = Color.Red;
+            SendPattern(txt_PatternToPublish.Text);
+        }
+
+        private async void btn_LED_0_16_Click(object sender, EventArgs e)
+        {
+            AllGray();
+            if (btn_LED_0_16.BackColor == Color.Red)
+            {
+                btn_LED_0_16.BackColor = Color.Gray;
+                txt_PatternToPublish.Text = LED_00_1.ToString("B16") + " " + curPattern[1].ToString("B16") + " " + curPattern[2].ToString("B16") + " ";
+            }
+            else
+            {
+                btn_LED_0_16.BackColor = Color.Red;
+                txt_PatternToPublish.Text = LED_16_1.ToString("B16") + " " + curPattern[1].ToString("B16") + " " + curPattern[2].ToString("B16") + " ";
+            }
+            //System.Diagnostics.Debug.WriteLine("Publishing>" + txt_PatternToPublish.Text + "<");
+            // the timer would overwrite the pattern on its next tick
+            //System.Diagnostics.Debug.WriteLine("Publishing>" + txt_PatternToPublish.Text + "<");
+            // the timer would overwrite the pattern on its next tick
+            delayTimer.Enabled = false;
+            btn_StartTimer.Text = "Start Timer";
+            btn_StartTimer.BackColor = Color.Red;
+            SendPattern(txt_PatternToPublish.Text);
         }
     }
 }

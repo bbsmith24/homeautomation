@@ -39,6 +39,22 @@
             button1 = new Button();
             button2 = new Button();
             button3 = new Button();
+            btn_LED_0_01 = new Button();
+            btn_LED_0_02 = new Button();
+            btn_LED_0_03 = new Button();
+            btn_LED_0_04 = new Button();
+            btn_LED_0_05 = new Button();
+            btn_LED_0_06 = new Button();
+            btn_LED_0_07 = new Button();
+            btn_LED_0_08 = new Button();
+            btn_LED_0_09 = new Button();
+            btn_LED_0_10 = new Button();
+            btn_LED_0_11 = new Button();
+            btn_LED_0_12 = new Button();
+            btn_LED_0_13 = new Button();
+            btn_LED_0_14 = new Button();
+            btn_LED_0_15 = new Button();
+            btn_LED_0_16 = new Button();
             ((System.ComponentModel.ISupportInitialize)nUD_SetDelay).BeginInit();
             SuspendLayout();
             // 
@@ -116,10 +132,10 @@
             // 
             // button1
             // 
-            button1.Location = new Point(111, 62);
+            button1.Location = new Point(67, 64);
             button1.Margin = new Padding(2);
             button1.Name = "button1";
-            button1.Size = new Size(78, 26);
+            button1.Size = new Size(103, 26);
             button1.TabIndex = 6;
             button1.Text = "increment 1";
             button1.UseVisualStyleBackColor = true;
@@ -145,12 +161,204 @@
             button3.Text = "increment 3";
             button3.UseVisualStyleBackColor = true;
             // 
+            // btn_LED_0_01
+            // 
+            btn_LED_0_01.BackColor = Color.Gray;
+            btn_LED_0_01.Location = new Point(67, 97);
+            btn_LED_0_01.Name = "btn_LED_0_01";
+            btn_LED_0_01.Size = new Size(27, 23);
+            btn_LED_0_01.TabIndex = 9;
+            btn_LED_0_01.Text = "01";
+            btn_LED_0_01.UseVisualStyleBackColor = false;
+            btn_LED_0_01.Click += btn_LED_0_01_Click;
+            // 
+            // btn_LED_0_02
+            // 
+            btn_LED_0_02.BackColor = Color.Gray;
+            btn_LED_0_02.Location = new Point(92, 97);
+            btn_LED_0_02.Name = "btn_LED_0_02";
+            btn_LED_0_02.Size = new Size(27, 23);
+            btn_LED_0_02.TabIndex = 10;
+            btn_LED_0_02.Text = "02";
+            btn_LED_0_02.UseVisualStyleBackColor = false;
+            btn_LED_0_02.Click += btn_LED_0_02_Click;
+            // 
+            // btn_LED_0_03
+            // 
+            btn_LED_0_03.BackColor = Color.Gray;
+            btn_LED_0_03.Location = new Point(118, 97);
+            btn_LED_0_03.Name = "btn_LED_0_03";
+            btn_LED_0_03.Size = new Size(27, 23);
+            btn_LED_0_03.TabIndex = 11;
+            btn_LED_0_03.Text = "03";
+            btn_LED_0_03.UseVisualStyleBackColor = false;
+            btn_LED_0_03.Click += btn_LED_0_03_Click;
+            // 
+            // btn_LED_0_04
+            // 
+            btn_LED_0_04.BackColor = Color.Gray;
+            btn_LED_0_04.Location = new Point(143, 97);
+            btn_LED_0_04.Name = "btn_LED_0_04";
+            btn_LED_0_04.Size = new Size(27, 23);
+            btn_LED_0_04.TabIndex = 12;
+            btn_LED_0_04.Text = "04";
+            btn_LED_0_04.UseVisualStyleBackColor = false;
+            btn_LED_0_04.Click += btn_LED_0_04_Click;
+            // 
+            // btn_LED_0_05
+            // 
+            btn_LED_0_05.BackColor = Color.Gray;
+            btn_LED_0_05.Location = new Point(67, 118);
+            btn_LED_0_05.Name = "btn_LED_0_05";
+            btn_LED_0_05.Size = new Size(27, 23);
+            btn_LED_0_05.TabIndex = 13;
+            btn_LED_0_05.Text = "05";
+            btn_LED_0_05.UseVisualStyleBackColor = false;
+            btn_LED_0_05.Click += btn_LED_0_05_Click;
+            // 
+            // btn_LED_0_06
+            // 
+            btn_LED_0_06.BackColor = Color.Gray;
+            btn_LED_0_06.Location = new Point(92, 118);
+            btn_LED_0_06.Name = "btn_LED_0_06";
+            btn_LED_0_06.Size = new Size(27, 23);
+            btn_LED_0_06.TabIndex = 14;
+            btn_LED_0_06.Text = "06";
+            btn_LED_0_06.UseVisualStyleBackColor = false;
+            btn_LED_0_06.Click += btn_LED_0_06_Click;
+            // 
+            // btn_LED_0_07
+            // 
+            btn_LED_0_07.BackColor = Color.Gray;
+            btn_LED_0_07.Location = new Point(118, 118);
+            btn_LED_0_07.Name = "btn_LED_0_07";
+            btn_LED_0_07.Size = new Size(27, 23);
+            btn_LED_0_07.TabIndex = 15;
+            btn_LED_0_07.Text = "07";
+            btn_LED_0_07.UseVisualStyleBackColor = false;
+            btn_LED_0_07.Click += btn_LED_0_07_Click;
+            // 
+            // btn_LED_0_08
+            // 
+            btn_LED_0_08.BackColor = Color.Gray;
+            btn_LED_0_08.Location = new Point(143, 118);
+            btn_LED_0_08.Name = "btn_LED_0_08";
+            btn_LED_0_08.Size = new Size(27, 23);
+            btn_LED_0_08.TabIndex = 16;
+            btn_LED_0_08.Text = "08";
+            btn_LED_0_08.UseVisualStyleBackColor = false;
+            btn_LED_0_08.Click += btn_LED_0_08_Click;
+            // 
+            // btn_LED_0_09
+            // 
+            btn_LED_0_09.BackColor = Color.Gray;
+            btn_LED_0_09.Location = new Point(67, 139);
+            btn_LED_0_09.Name = "btn_LED_0_09";
+            btn_LED_0_09.Size = new Size(27, 23);
+            btn_LED_0_09.TabIndex = 17;
+            btn_LED_0_09.Text = "09";
+            btn_LED_0_09.UseVisualStyleBackColor = false;
+            btn_LED_0_09.Click += btn_LED_0_09_Click;
+            // 
+            // btn_LED_0_10
+            // 
+            btn_LED_0_10.BackColor = Color.Gray;
+            btn_LED_0_10.Location = new Point(92, 139);
+            btn_LED_0_10.Name = "btn_LED_0_10";
+            btn_LED_0_10.Size = new Size(27, 23);
+            btn_LED_0_10.TabIndex = 18;
+            btn_LED_0_10.Text = "10";
+            btn_LED_0_10.UseVisualStyleBackColor = false;
+            btn_LED_0_10.Click += btn_LED_0_10_Click;
+            // 
+            // btn_LED_0_11
+            // 
+            btn_LED_0_11.BackColor = Color.Gray;
+            btn_LED_0_11.Location = new Point(118, 139);
+            btn_LED_0_11.Name = "btn_LED_0_11";
+            btn_LED_0_11.Size = new Size(27, 23);
+            btn_LED_0_11.TabIndex = 19;
+            btn_LED_0_11.Text = "11";
+            btn_LED_0_11.UseVisualStyleBackColor = false;
+            btn_LED_0_11.Click += btn_LED_0_11_Click;
+            // 
+            // btn_LED_0_12
+            // 
+            btn_LED_0_12.BackColor = Color.Gray;
+            btn_LED_0_12.Location = new Point(143, 139);
+            btn_LED_0_12.Name = "btn_LED_0_12";
+            btn_LED_0_12.Size = new Size(27, 23);
+            btn_LED_0_12.TabIndex = 20;
+            btn_LED_0_12.Text = "12";
+            btn_LED_0_12.UseVisualStyleBackColor = false;
+            btn_LED_0_12.Click += btn_LED_0_12_Click;
+            // 
+            // btn_LED_0_13
+            // 
+            btn_LED_0_13.BackColor = Color.Gray;
+            btn_LED_0_13.Location = new Point(67, 160);
+            btn_LED_0_13.Name = "btn_LED_0_13";
+            btn_LED_0_13.Size = new Size(27, 23);
+            btn_LED_0_13.TabIndex = 21;
+            btn_LED_0_13.Text = "13";
+            btn_LED_0_13.UseVisualStyleBackColor = false;
+            btn_LED_0_13.Click += btn_LED_0_13_Click;
+            // 
+            // btn_LED_0_14
+            // 
+            btn_LED_0_14.BackColor = Color.Gray;
+            btn_LED_0_14.Location = new Point(92, 160);
+            btn_LED_0_14.Name = "btn_LED_0_14";
+            btn_LED_0_14.Size = new Size(27, 23);
+            btn_LED_0_14.TabIndex = 22;
+            btn_LED_0_14.Text = "14";
+            btn_LED_0_14.UseVisualStyleBackColor = false;
+            btn_LED_0_14.Click += btn_LED_0_14_Click;
+            // 
+            // btn_LED_0_15
+            // 
+            btn_LED_0_15.BackColor = Color.Gray;
+            btn_LED_0_15.Location = new Point(118, 160);
+            btn_LED_0_15.Name = "btn_LED_0_15";
+            btn_LED_0_15.Size = new Size(27, 23);
+            btn_LED_0_15.TabIndex = 23;
+            btn_LED_0_15.Text = "15";
+            btn_LED_0_15.UseVisualStyleBackColor = false;
+            btn_LED_0_15.Click += btn_LED_0_15_Click;
+            // 
+            // btn_LED_0_16
+            // 
+            btn_LED_0_16.BackColor = Color.Gray;
+            btn_LED_0_16.Location = new Point(143, 160);
+            btn_LED_0_16.Name = "btn_LED_0_16";
+            btn_LED_0_16.Size = new Size(27, 23);
+            btn_LED_0_16.TabIndex = 24;
+            btn_LED_0_16.Text = "16";
+            btn_LED_0_16.UseVisualStyleBackColor = false;
+            btn_LED_0_16.Click += btn_LED_0_16_Click;
+            // 
             // Form1
             // 
             AcceptButton = btn_PublishPattern;
             AutoScaleDimensions = new SizeF(7F, 15F);
             AutoScaleMode = AutoScaleMode.Font;
             ClientSize = new Size(560, 270);
+            Controls.Add(btn_LED_0_16);
+            Controls.Add(btn_LED_0_15);
+            Controls.Add(btn_LED_0_14);
+            Controls.Add(btn_LED_0_13);
+            Controls.Add(btn_LED_0_12);
+            Controls.Add(btn_LED_0_11);
+            Controls.Add(btn_LED_0_10);
+            Controls.Add(btn_LED_0_09);
+            Controls.Add(btn_LED_0_08);
+            Controls.Add(btn_LED_0_07);
+            Controls.Add(btn_LED_0_06);
+            Controls.Add(btn_LED_0_05);
+            Controls.Add(btn_LED_0_04);
+            Controls.Add(btn_LED_0_03);
+            Controls.Add(btn_LED_0_02);
+            Controls.Add(btn_LED_0_01);
             Controls.Add(button3);
             Controls.Add(button2);
             Controls.Add(button1);
@@ -163,6 +371,7 @@
             Margin = new Padding(2);
             Name = "Form1";
             Text = "Christmas Light Driver";
+            Load += Form1_Load;
             ((System.ComponentModel.ISupportInitialize)nUD_SetDelay).EndInit();
             ResumeLayout(false);
             PerformLayout();
@@ -180,5 +389,21 @@
         private Button button1;
         private Button button2;
         private Button button3;
+        private Button btn_LED_0_01;
+        private Button btn_LED_0_02;
+        private Button btn_LED_0_03;
+        private Button btn_LED_0_04;
+        private Button btn_LED_0_05;
+        private Button btn_LED_0_06;
+        private Button btn_LED_0_07;
+        private Button btn_LED_0_08;
+        private Button btn_LED_0_09;
+        private Button btn_LED_0_10;
+        private Button btn_LED_0_11;
+        private Button btn_LED_0_12;
+        private Button btn_LED_0_13;
+        private Button btn_LED_0_14;
+        private Button btn_LED_0_15;
+        private Button btn_LED_0_16;
     }
 }
