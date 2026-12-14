@@ -3,3 +3,6 @@
 .vscode/c_cpp_properties.json
 .vscode/launch.json
 .vscode/ipch
+
+# firmware images for OTA updates - copied here by copy_ota.py after each build
+ota/

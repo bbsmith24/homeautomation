@@ -5,7 +5,6 @@
 
     Copy of ChristmasLights with MQTT and the setup page removed. Instead of taking
     "MQTTXMAS/Command" messages, loop() plays pattern1 (DeviceSpecific.h) over and over.
-    MESSAGE_SEGMENT (DeviceSpecific.h) picks which of each step's 3 words this controller shows.
     WiFi only runs the access point for ElegantOTA updates (StartAP()) - it never joins a network.
 
 */
@@ -45,7 +44,7 @@ unsigned long stepStartMillis = 0;    // when it was shown
 //
 void ShowStep(size_t stepIdx)
 {
-  uint16_t bits = pattern1[stepIdx].bits[MESSAGE_SEGMENT];
+  uint16_t bits = pattern1[stepIdx].bits;
   char bitStr[DEFINED_OUTPUTS + 1];
   for(int idx = 0; idx < DEFINED_OUTPUTS; idx++)
   {
@@ -224,7 +223,7 @@ void setup()
 
   SetupSensors();
   #ifdef DEBUG_VERBOSE
-    Serial.printf("[Pattern] pattern1: %u steps, showing segment %d\n", (unsigned)PATTERN1_STEPS, MESSAGE_SEGMENT);
+    Serial.printf("[Pattern] pattern1: %u steps\n", (unsigned)PATTERN1_STEPS);
   #endif
 
   // OTA access point - no network connection is attempted
