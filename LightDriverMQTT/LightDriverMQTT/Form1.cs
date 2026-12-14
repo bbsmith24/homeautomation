@@ -522,8 +522,10 @@ namespace LightDriverMQTT
         }
         private async void btn_LED_0_01_Click(object sender, EventArgs e)
         {
+            // remember the state first - AllGray() resets every button, this one included
+            bool wasOn = btn_LED_0_01.BackColor == Color.Red;
             AllGray();
-            if (btn_LED_0_01.BackColor == Color.Red)
+            if (wasOn)
             {
                 btn_LED_0_01.BackColor = Color.Gray;
                 txt_PatternToPublish.Text = LED_00_1.ToString("B16") + " " + curPattern[1].ToString("B16") + " " + curPattern[2].ToString("B16") + " ";
@@ -541,8 +543,10 @@ namespace LightDriverMQTT
 
         private async void btn_LED_0_02_Click(object sender, EventArgs e)
         {
+            // remember the state first - AllGray() resets every button, this one included
+            bool wasOn = btn_LED_0_02.BackColor == Color.Red;
             AllGray();
-            if (btn_LED_0_02.BackColor == Color.Red)
+            if (wasOn)
             {
                 btn_LED_0_02.BackColor = Color.Gray;
                 txt_PatternToPublish.Text = LED_00_1.ToString("B16") + " " + curPattern[1].ToString("B16") + " " + curPattern[2].ToString("B16") + " ";
@@ -560,8 +564,10 @@ namespace LightDriverMQTT
 
         private async void btn_LED_0_03_Click(object sender, EventArgs e)
         {
+            // remember the state first - AllGray() resets every button, this one included
+            bool wasOn = btn_LED_0_03.BackColor == Color.Red;
             AllGray();
-            if (btn_LED_0_03.BackColor == Color.Red)
+            if (wasOn)
             {
                 btn_LED_0_03.BackColor = Color.Gray;
                 txt_PatternToPublish.Text = LED_00_1.ToString("B16") + " " + curPattern[1].ToString("B16") + " " + curPattern[2].ToString("B16") + " ";
@@ -579,8 +585,10 @@ namespace LightDriverMQTT
 
         private async void btn_LED_0_04_Click(object sender, EventArgs e)
         {
+            // remember the state first - AllGray() resets every button, this one included
+            bool wasOn = btn_LED_0_04.BackColor == Color.Red;
             AllGray();
-            if (btn_LED_0_04.BackColor == Color.Red)
+            if (wasOn)
             {
                 btn_LED_0_04.BackColor = Color.Gray;
                 txt_PatternToPublish.Text = LED_00_1.ToString("B16") + " " + curPattern[1].ToString("B16") + " " + curPattern[2].ToString("B16") + " ";
@@ -598,8 +606,10 @@ namespace LightDriverMQTT
 
         private async void btn_LED_0_05_Click(object sender, EventArgs e)
         {
+            // remember the state first - AllGray() resets every button, this one included
+            bool wasOn = btn_LED_0_05.BackColor == Color.Red;
             AllGray();
-            if (btn_LED_0_05.BackColor == Color.Red)
+            if (wasOn)
             {
                 btn_LED_0_05.BackColor = Color.Gray;
                 txt_PatternToPublish.Text = LED_00_1.ToString("B16") + " " + curPattern[1].ToString("B16") + " " + curPattern[2].ToString("B16") + " ";
@@ -617,8 +627,10 @@ namespace LightDriverMQTT
 
         private async void btn_LED_0_06_Click(object sender, EventArgs e)
         {
+            // remember the state first - AllGray() resets every button, this one included
+            bool wasOn = btn_LED_0_06.BackColor == Color.Red;
             AllGray();
-            if (btn_LED_0_06.BackColor == Color.Red)
+            if (wasOn)
             {
                 btn_LED_0_06.BackColor = Color.Gray;
                 txt_PatternToPublish.Text = LED_00_1.ToString("B16") + " " + curPattern[1].ToString("B16") + " " + curPattern[2].ToString("B16") + " ";
@@ -636,8 +648,10 @@ namespace LightDriverMQTT
 
         private async void btn_LED_0_07_Click(object sender, EventArgs e)
         {
+            // remember the state first - AllGray() resets every button, this one included
+            bool wasOn = btn_LED_0_07.BackColor == Color.Red;
             AllGray();
-            if (btn_LED_0_07.BackColor == Color.Red)
+            if (wasOn)
             {
                 btn_LED_0_07.BackColor = Color.Gray;
                 txt_PatternToPublish.Text = LED_00_1.ToString("B16") + " " + curPattern[1].ToString("B16") + " " + curPattern[2].ToString("B16") + " ";
@@ -655,8 +669,10 @@ namespace LightDriverMQTT
 
         private async void btn_LED_0_08_Click(object sender, EventArgs e)
         {
+            // remember the state first - AllGray() resets every button, this one included
+            bool wasOn = btn_LED_0_08.BackColor == Color.Red;
             AllGray();
-            if (btn_LED_0_08.BackColor == Color.Red)
+            if (wasOn)
             {
                 btn_LED_0_08.BackColor = Color.Gray;
                 txt_PatternToPublish.Text = LED_00_1.ToString("B16") + " " + curPattern[1].ToString("B16") + " " + curPattern[2].ToString("B16") + " ";
@@ -674,8 +690,10 @@ namespace LightDriverMQTT
 
         private async void btn_LED_0_09_Click(object sender, EventArgs e)
         {
+            // remember the state first - AllGray() resets every button, this one included
+            bool wasOn = btn_LED_0_09.BackColor == Color.Red;
             AllGray();
-            if (btn_LED_0_09.BackColor == Color.Red)
+            if (wasOn)
             {
                 btn_LED_0_09.BackColor = Color.Gray;
                 txt_PatternToPublish.Text = LED_00_1.ToString("B16") + " " + curPattern[1].ToString("B16") + " " + curPattern[2].ToString("B16") + " ";
@@ -693,8 +711,10 @@ namespace LightDriverMQTT
 
         private async void btn_LED_0_10_Click(object sender, EventArgs e)
         {
+            // remember the state first - AllGray() resets every button, this one included
+            bool wasOn = btn_LED_0_10.BackColor == Color.Red;
             AllGray();
-            if (btn_LED_0_10.BackColor == Color.Red)
+            if (wasOn)
             {
                 btn_LED_0_10.BackColor = Color.Gray;
                 txt_PatternToPublish.Text = LED_00_1.ToString("B16") + " " + curPattern[1].ToString("B16") + " " + curPattern[2].ToString("B16") + " ";
@@ -712,8 +732,10 @@ namespace LightDriverMQTT
 
         private async void btn_LED_0_11_Click(object sender, EventArgs e)
         {
+            // remember the state first - AllGray() resets every button, this one included
+            bool wasOn = btn_LED_0_11.BackColor == Color.Red;
             AllGray();
-            if (btn_LED_0_11.BackColor == Color.Red)
+            if (wasOn)
             {
                 btn_LED_0_11.BackColor = Color.Gray;
                 txt_PatternToPublish.Text = LED_00_1.ToString("B16") + " " + curPattern[1].ToString("B16") + " " + curPattern[2].ToString("B16") + " ";
@@ -733,8 +755,10 @@ namespace LightDriverMQTT
 
         private async void btn_LED_0_12_Click(object sender, EventArgs e)
         {
+            // remember the state first - AllGray() resets every button, this one included
+            bool wasOn = btn_LED_0_12.BackColor == Color.Red;
             AllGray();
-            if (btn_LED_0_12.BackColor == Color.Red)
+            if (wasOn)
             {
                 btn_LED_0_12.BackColor = Color.Gray;
                 txt_PatternToPublish.Text = LED_00_1.ToString("B16") + " " + curPattern[1].ToString("B16") + " " + curPattern[2].ToString("B16") + " ";
@@ -754,8 +778,10 @@ namespace LightDriverMQTT
 
         private async void btn_LED_0_13_Click(object sender, EventArgs e)
         {
+            // remember the state first - AllGray() resets every button, this one included
+            bool wasOn = btn_LED_0_13.BackColor == Color.Red;
             AllGray();
-            if (btn_LED_0_13.BackColor == Color.Red)
+            if (wasOn)
             {
                 btn_LED_0_13.BackColor = Color.Gray;
                 txt_PatternToPublish.Text = LED_00_1.ToString("B16") + " " + curPattern[1].ToString("B16") + " " + curPattern[2].ToString("B16") + " ";
@@ -775,8 +801,10 @@ namespace LightDriverMQTT
 
         private async void btn_LED_0_14_Click(object sender, EventArgs e)
         {
+            // remember the state first - AllGray() resets every button, this one included
+            bool wasOn = btn_LED_0_14.BackColor == Color.Red;
             AllGray();
-            if (btn_LED_0_14.BackColor == Color.Red)
+            if (wasOn)
             {
                 btn_LED_0_14.BackColor = Color.Gray;
                 txt_PatternToPublish.Text = LED_00_1.ToString("B16") + " " + curPattern[1].ToString("B16") + " " + curPattern[2].ToString("B16") + " ";
@@ -796,8 +824,10 @@ namespace LightDriverMQTT
 
         private async void btn_LED_0_15_Click(object sender, EventArgs e)
         {
+            // remember the state first - AllGray() resets every button, this one included
+            bool wasOn = btn_LED_0_15.BackColor == Color.Red;
             AllGray();
-            if (btn_LED_0_15.BackColor == Color.Red)
+            if (wasOn)
             {
                 btn_LED_0_15.BackColor = Color.Gray;
                 txt_PatternToPublish.Text = LED_00_1.ToString("B16") + " " + curPattern[1].ToString("B16") + " " + curPattern[2].ToString("B16") + " ";
@@ -819,8 +849,10 @@ namespace LightDriverMQTT
 
         private async void btn_LED_0_16_Click(object sender, EventArgs e)
         {
+            // remember the state first - AllGray() resets every button, this one included
+            bool wasOn = btn_LED_0_16.BackColor == Color.Red;
             AllGray();
-            if (btn_LED_0_16.BackColor == Color.Red)
+            if (wasOn)
             {
                 btn_LED_0_16.BackColor = Color.Gray;
                 txt_PatternToPublish.Text = LED_00_1.ToString("B16") + " " + curPattern[1].ToString("B16") + " " + curPattern[2].ToString("B16") + " ";
