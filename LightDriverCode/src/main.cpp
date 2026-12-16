@@ -5,10 +5,12 @@
 
     Copy of ChristmasLights with MQTT and the setup page removed. Instead of taking
     "MQTTXMAS/Command" messages, loop() plays pattern1 (DeviceSpecific.h) over and over.
-    WiFi only runs the access point for ElegantOTA updates (StartAP()) - it never joins a network.
+    WiFi only runs its own access point (StartAP()) - it never joins a network. The access point
+    serves a setup page at / (current time - sets the ESP32 clock from the browser - plus display
+    start/end times) and ElegantOTA updates at /update. The pattern only plays inside the display window.
 
 */
-//#define DEBUG_VERBOSE
+#define DEBUG_VERBOSE
 #define USE_DISPLAY
 
 #include <Arduino.h>
@@ -34,6 +36,17 @@ void OTA_Setup();
 void onOTAStart();
 void onOTAProgress(size_t current, size_t final);
 void onOTAEnd(bool success);
+void Setup_WebPages();
+void LoadSettings();
+void ApplyTimeZone(int offsetMin);
+bool SetClockFromRequest(AsyncWebServerRequest *request);
+bool ClockSet();
+String ClockString();
+String MinutesToHHMM(int minutes);
+int HHMMToMinutes(const String &hhmm);
+bool InDisplayWindow();
+void CheckSchedule();
+void ShowScheduleStatus();
 
 // pattern playback state
 size_t patternStep = 0;               // step currently shown
@@ -226,24 +239,221 @@ void setup()
     Serial.printf("[Pattern] pattern1: %u steps\n", (unsigned)PATTERN1_STEPS);
   #endif
 
-  // OTA access point - no network connection is attempted
+  // saved display window and time zone (the clock itself survives a restart, not a power cycle)
+  LoadSettings();
+
+  // access point - no network connection is attempted
   StartAP();
+  Setup_WebPages();
   OTA_Setup();
 
-  // first step now, PlayPattern() takes it from here
+  // first step now if inside the display window, PlayPattern() takes it from here
+  lightsActive = InDisplayWindow();
   patternStep = 0;
   stepStartMillis = millis();
-  ShowStep(patternStep);
+  if(lightsActive)
+  {
+    ShowStep(patternStep);
+  }
+  else
+  {
+    UpdateLights("");   // all off
+  }
+  ShowScheduleStatus();
 }
 //
 // main loop
 //
 void loop()
 {
-  PlayPattern();
+  CheckSchedule();
+  if(lightsActive)
+  {
+    PlayPattern();
+  }
   dnsServer.processNextRequest();
   ElegantOTA.loop();
 }
+// ================================ begin clock/schedule functions ================================
+// clock counts as set once it's past CLOCK_VALID_EPOCH - it starts at 1970 after power-up
+bool ClockSet()
+{
+  return time(nullptr) > CLOCK_VALID_EPOCH;
+}
+// local time as "YYYY-MM-DD HH:MM:SS", or "not set"
+String ClockString()
+{
+  if(!ClockSet())
+  {
+    return "not set";
+  }
+  time_t now = time(nullptr);
+  struct tm tmNow;
+  localtime_r(&now, &tmNow);
+  char buf[32];
+  strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M:%S", &tmNow);
+  return String(buf);
+}
+String MinutesToHHMM(int minutes)
+{
+  char buf[8];
+  snprintf(buf, sizeof(buf), "%02d:%02d", minutes / 60, minutes % 60);
+  return String(buf);
+}
+// "HH:MM" (what <input type=time> sends) -> minutes after midnight, -1 if not valid
+int HHMMToMinutes(const String &hhmm)
+{
+  int hh, mm;
+  if((sscanf(hhmm.c_str(), "%d:%d", &hh, &mm) != 2) || (hh < 0) || (hh > 23) || (mm < 0) || (mm > 59))
+  {
+    return -1;
+  }
+  return hh * 60 + mm;
+}
+// local time = UTC - offsetMin, as a POSIX TZ string. getTimezoneOffset() and POSIX share the sign
+// convention (both positive west of UTC), e.g. 300 (US Eastern standard) -> "LOC5:00". No DST rules -
+// open the setup page again after a DST change
+void ApplyTimeZone(int offsetMin)
+{
+  char tz[24];
+  int absMin = abs(offsetMin);
+  snprintf(tz, sizeof(tz), "LOC%s%d:%02d", (offsetMin < 0) ? "-" : "", absMin / 60, absMin % 60);
+  setenv("TZ", tz, 1);
+  tzset();
+}
+void LoadSettings()
+{
+  prefs.begin(PREFS_NAMESPACE, true);
+  displayStartMin = prefs.getInt("start", 0);
+  displayEndMin = prefs.getInt("end", 0);
+  tzOffsetMin = prefs.getInt("tzoff", 0);
+  prefs.end();
+  ApplyTimeZone(tzOffsetMin);
+  #ifdef DEBUG_VERBOSE
+    Serial.printf("[Clock] %s, display %s - %s, tz offset %d min\n", ClockString().c_str(),
+      MinutesToHHMM(displayStartMin).c_str(), MinutesToHHMM(displayEndMin).c_str(), tzOffsetMin);
+  #endif
+}
+// set the ESP32 clock from the browser's "epoch" (UTC seconds) and "tzoff" (getTimezoneOffset())
+// POST fields. Runs in the web server's task - only sets values, loop() does the I2C/OLED work
+bool SetClockFromRequest(AsyncWebServerRequest *request)
+{
+  if(!request->hasParam("epoch", true) || !request->hasParam("tzoff", true))
+  {
+    return false;
+  }
+  long long epoch = atoll(request->getParam("epoch", true)->value().c_str());
+  int offsetMin = request->getParam("tzoff", true)->value().toInt();
+  if((epoch <= CLOCK_VALID_EPOCH) || (offsetMin < -16 * 60) || (offsetMin > 16 * 60))
+  {
+    return false;
+  }
+  struct timeval tv = { (time_t)epoch, 0 };
+  settimeofday(&tv, nullptr);
+  if(offsetMin != tzOffsetMin)
+  {
+    tzOffsetMin = offsetMin;
+    prefs.begin(PREFS_NAMESPACE, false);
+    prefs.putInt("tzoff", offsetMin);
+    prefs.end();
+  }
+  ApplyTimeZone(offsetMin);
+  statusDirty = true;
+  #ifdef DEBUG_VERBOSE
+    Serial.printf("[Clock] set to %s (tz offset %d min)\n", ClockString().c_str(), offsetMin);
+  #endif
+  return true;
+}
+// inside the display window? start == end is all day, start > end wraps past midnight.
+// Clock not set yet - play anyway, so the lights aren't dark until someone opens the setup page
+bool InDisplayWindow()
+{
+  if(!ClockSet() || (displayStartMin == displayEndMin))
+  {
+    return true;
+  }
+  time_t now = time(nullptr);
+  struct tm tmNow;
+  localtime_r(&now, &tmNow);
+  int nowMin = tmNow.tm_hour * 60 + tmNow.tm_min;
+  if(displayStartMin < displayEndMin)
+  {
+    return (nowMin >= displayStartMin) && (nowMin < displayEndMin);
+  }
+  return (nowMin >= displayStartMin) || (nowMin < displayEndMin);
+}
+// once a second: start the pattern from step 0 when the window opens, all lights off when it
+// closes, and keep OLED line 1 (time and window) current
+void CheckSchedule()
+{
+  static unsigned long lastCheckMillis = 0;
+  static int lastShownMin = -1;
+  if(!statusDirty && (millis() - lastCheckMillis < 1000))
+  {
+    return;
+  }
+  lastCheckMillis = millis();
+  bool active = InDisplayWindow();
+  if(active != lightsActive)
+  {
+    lightsActive = active;
+    #ifdef DEBUG_VERBOSE
+      Serial.printf("[Schedule] %s at %s\n", active ? "display window open" : "display window closed", ClockString().c_str());
+    #endif
+    if(active)
+    {
+      patternStep = 0;
+      stepStartMillis = millis();
+      ShowStep(patternStep);
+    }
+    else
+    {
+      UpdateLights("");   // all off
+    }
+    statusDirty = true;
+  }
+  time_t now = time(nullptr);
+  int nowMin = (int)((now / 60) % 1440);
+  if(statusDirty || (ClockSet() && (nowMin != lastShownMin)))
+  {
+    statusDirty = false;
+    lastShownMin = nowMin;
+    ShowScheduleStatus();
+  }
+}
+// OLED line 1: "HH:MM ON 17:00-23:00" once the clock is set, the setup address until then
+void ShowScheduleStatus()
+{
+  if(otaRunning)
+  {
+    return;
+  }
+  if(ClockSet())
+  {
+    time_t now = time(nullptr);
+    struct tm tmNow;
+    localtime_r(&now, &tmNow);
+    if(displayStartMin == displayEndMin)
+    {
+      sprintf(tmpStr, "%02d:%02d %s all day", tmNow.tm_hour, tmNow.tm_min, lightsActive ? "ON" : "OFF");
+    }
+    else
+    {
+      sprintf(tmpStr, "%02d:%02d %s %s-%s", tmNow.tm_hour, tmNow.tm_min, lightsActive ? "ON" : "OFF",
+        MinutesToHHMM(displayStartMin).c_str(), MinutesToHHMM(displayEndMin).c_str());
+    }
+  }
+  else
+  {
+    sprintf(tmpStr, "%s no clock", WiFi.softAPIP().toString().c_str());
+  }
+  if(oledString[1] != tmpStr)
+  {
+    oledString[1] = tmpStr;
+    RefreshOLED(1);
+  }
+}
+// ================================ end clock/schedule functions ================================
 // ================================ begin WiFi/OTA functions ================================
 // start the OTA access point, named after the host plus the end of the MAC address. Same
 // access point the MQTT version falls back to, but there's no station mode to try first
@@ -267,16 +477,120 @@ void StartAP()
   #endif
   // line 0 shows the AP name, line 1 where to go - lines 2 and 3 stay SX1509 and pin status
   oledString[0] = WIFI_HOSTNAME;
-  sprintf(tmpStr, "%s/update", WiFi.softAPIP().toString().c_str());
+  sprintf(tmpStr, "%s setup", WiFi.softAPIP().toString().c_str());
   oledString[1] = tmpStr;
   RefreshOLED(1);
 }
-// ElegantOTA serves /update - everything else redirects there
+// setup page - {{...}} placeholders are filled in by SendSetupPage(). Opening it sets the ESP32
+// clock from the browser right away (fetch /settime); Save sends the time again with the window
+const char SETUP_PAGE[] PROGMEM = R"rawliteral(<!DOCTYPE html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{NAME}} setup</title>
+<style>
+body{font-family:sans-serif;max-width:30em;margin:1em auto;padding:0 1em}
+label{display:block;margin:1em 0 .3em;font-weight:bold}
+input,button{font-size:1.2em}
+.t{font-size:1.2em;font-weight:bold}
+.note{color:#555;font-size:.9em}
+</style></head><body>
+<h2>{{NAME}} {{VERSION}}</h2>
+<p>Current time: <span class="t" id="browser"></span></p>
+<p>Controller clock: <span class="t" id="esp">{{ESPTIME}}</span></p>
+<p>Lights: <b>{{STATE}}</b></p>
+<form method="post" action="/save" onsubmit="fillTime()">
+<label for="start">Display start time</label>
+<input type="time" id="start" name="start" value="{{START}}" required>
+<label for="end">Display end time</label>
+<input type="time" id="end" name="end" value="{{END}}" required>
+<input type="hidden" id="epoch" name="epoch"><input type="hidden" id="tzoff" name="tzoff">
+<p><button type="submit">Save</button></p>
+</form>
+<p class="note">Same start and end time = lights run all day. A start later than the end runs
+overnight (e.g. 17:00 to 01:00). The controller clock is set from this device's time when this
+page opens; it is lost when power is removed, so open this page again after a power cut or a
+daylight saving change.</p>
+<p><a href="/update">Firmware update</a></p>
+<script>
+function $(id){return document.getElementById(id);}
+function fillTime(){var d=new Date();$('epoch').value=Math.floor(d.getTime()/1000);$('tzoff').value=d.getTimezoneOffset();}
+function tick(){$('browser').textContent=new Date().toLocaleString();}
+tick();setInterval(tick,1000);
+fillTime();
+fetch('/settime',{method:'POST',body:new URLSearchParams({epoch:$('epoch').value,tzoff:$('tzoff').value})})
+ .then(function(r){return r.text();}).then(function(t){$('esp').textContent=t;});
+</script>
+</body></html>)rawliteral";
+
+void SendSetupPage(AsyncWebServerRequest *request)
+{
+  String page = FPSTR(SETUP_PAGE);
+  page.replace("{{NAME}}", WIFI_HOSTNAME);
+  page.replace("{{VERSION}}", FW_VERSION);
+  page.replace("{{ESPTIME}}", ClockString());
+  page.replace("{{START}}", MinutesToHHMM(displayStartMin));
+  page.replace("{{END}}", MinutesToHHMM(displayEndMin));
+  String state;
+  if(!ClockSet())
+  {
+    state = "on (clock not set - schedule ignored)";
+  }
+  else if(displayStartMin == displayEndMin)
+  {
+    state = "on (all day)";
+  }
+  else
+  {
+    state = InDisplayWindow() ? "on (inside display window)" : "off (outside display window)";
+  }
+  page.replace("{{STATE}}", state);
+  request->send(200, "text/html", page);
+}
+//
+// / and /setup - setup page, /settime - set the clock (POST epoch, tzoff),
+// /save - display window plus clock (POST start, end, epoch, tzoff)
+//
+void Setup_WebPages()
+{
+  server.on("/", HTTP_GET, SendSetupPage);
+  server.on("/setup", HTTP_GET, SendSetupPage);
+  server.on("/settime", HTTP_POST, [](AsyncWebServerRequest *request)
+  {
+    if(!SetClockFromRequest(request))
+    {
+      request->send(400, "text/plain", "bad time");
+      return;
+    }
+    request->send(200, "text/plain", ClockString());
+  });
+  server.on("/save", HTTP_POST, [](AsyncWebServerRequest *request)
+  {
+    SetClockFromRequest(request);
+    int startMin = request->hasParam("start", true) ? HHMMToMinutes(request->getParam("start", true)->value()) : -1;
+    int endMin = request->hasParam("end", true) ? HHMMToMinutes(request->getParam("end", true)->value()) : -1;
+    if((startMin < 0) || (endMin < 0))
+    {
+      request->send(400, "text/plain", "start and end must be HH:MM");
+      return;
+    }
+    displayStartMin = startMin;
+    displayEndMin = endMin;
+    prefs.begin(PREFS_NAMESPACE, false);
+    prefs.putInt("start", startMin);
+    prefs.putInt("end", endMin);
+    prefs.end();
+    statusDirty = true;   // loop() turns the lights on/off right away if needed
+    #ifdef DEBUG_VERBOSE
+      Serial.printf("[Schedule] display window %s - %s\n", MinutesToHHMM(startMin).c_str(), MinutesToHHMM(endMin).c_str());
+    #endif
+    request->redirect("/");
+  });
+}
+// ElegantOTA serves /update - everything else redirects to the setup page
 void OTA_Setup()
 {
   server.onNotFound([](AsyncWebServerRequest *request)
   {
-    request->redirect("http://" + apIP.toString() + "/update");
+    request->redirect("http://" + apIP.toString() + "/");
   });
   ElegantOTA.begin(&server);    // Start ElegantOTA
   ElegantOTA.onStart(onOTAStart);
@@ -289,6 +603,7 @@ void onOTAStart()
   #ifdef DEBUG_VERBOSE
     Serial.println("OTA update started!");
   #endif
+  otaRunning = true;
   oledString[1] = "OTA update...";
   RefreshOLED(1);
 }
@@ -315,6 +630,7 @@ void onOTAEnd(bool success)
     Serial.println(success ? "OTA update finished successfully!" : "There was an error during OTA update!");
   #endif
   oledString[1] = success ? "OTA done, restart" : "OTA failed";
+  otaRunning = success;   // failed - let the clock line come back
   RefreshOLED(1);
 }
 // ================================ end WiFi/OTA functions ================================
