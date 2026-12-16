@@ -3,15 +3,17 @@
   By: Brian Smith
   License: This code is public domain but you buy me a beer if you use this and we meet someday (Beerware License).
 
-  DeviceSpecific.h - light hardware, display and the hard-coded pattern
+  DeviceSpecific.h - light hardware, display, schedule and pattern storage
 */
+#include <vector>
+#include <LittleFS.h>
 #include <SparkFunSX1509.h>
 #include <Preferences.h>
 #include <time.h>
 #include <sys/time.h>
 
 // firmware version shown on the display at startup - bump when releasing
-#define FW_VERSION "1.1.0"
+#define FW_VERSION "1.2.0"
 #define DEVICE_NAME "LightDriverCode"
 
 // ----- clock and display schedule -----
@@ -28,7 +30,12 @@ volatile int displayStartMin = 0;       // 0 / 0 = all day until set on the setu
 volatile int displayEndMin = 0;
 volatile int tzOffsetMin = 0;           // browser's getTimezoneOffset(): minutes UTC is ahead of local
 volatile bool statusDirty = true;       // web handler changed clock/schedule - loop() redraws the OLED
-bool lightsActive = true;               // inside the display window (or clock not set)
+// inside the window the pattern plays for PATTERN_RUN_MIN out of every PATTERN_CYCLE_MIN minutes,
+// lined up with the clock (5 / 15 = :00-:05, :15-:20, :30-:35, :45-:50); all lights on otherwise
+#define PATTERN_RUN_MIN 5
+#define PATTERN_CYCLE_MIN 15
+enum LightsMode { LIGHTS_OFF, LIGHTS_PATTERN, LIGHTS_ALL_ON };
+LightsMode lightsMode = LIGHTS_PATTERN; // what loop() is doing now - set by CheckSchedule()
 bool otaRunning = false;                // don't overwrite the OTA message on the OLED
 
 // ----- OTA access point -----
@@ -47,88 +54,68 @@ unsigned long ota_progress_millis = 0;
 
 // ----- pattern -----
 // one step of the pattern:
-//   bits        - the 16 lights, written the way LightDriverMQTT shows them: the leftmost bit
-//                 (bit 15) is port 1 (SX1509_LED_PIN[0]), the rightmost (bit 0) is port 16.
-//                 1 = light on, 0 = off
+//   bits        - the 16 lights: the leftmost bit (bit 15) is port 1 (SX1509_LED_PIN[0]), the
+//                 rightmost (bit 0) is port 16. 1 = light on, 0 = off
 //   durationMs  - how long this step stays on before the next one, in milliseconds
-// loop() plays the steps in order and starts over after the last one. Add, remove or edit
-// rows freely - the step count comes from the array size.
+// loop() plays the steps in order and starts over after the last one.
+// The steps come from a pattern file uploaded on the setup page and saved in flash (LittleFS,
+// PATTERN_FILE) - see patterns/pattern1.txt for the format. With no file (or a bad one) the
+// built-in pattern1[] below plays.
 struct PatternStep
 {
   uint16_t bits;
   uint32_t durationMs;
 };
-
-// seeded from LightDriverMQTT's pattern1, 500 ms is its default frame delay
+// built-in default - played until a pattern file is uploaded on the setup page (or if the
+// saved file can't be read). An upload replaces it; patterns/pattern1.txt is the same steps
+// one light at a time: all off, port 16 up to port 1, then back down - loops to all off
 const PatternStep pattern1[] =
 {
 //  port 1 ... port 16    ms
-  { 0b0000000000000001, 500 },   // 0
-  { 0b0000000000000010, 500 },   // 1
-  { 0b0000000000000100, 500 },   // 2
-  { 0b0000000000001000, 500 },   // 3
-  { 0b0000000000010000, 500 },   // 4
-  { 0b0000000000100000, 500 },   // 5
-  { 0b0000000001000000, 500 },   // 6
-  { 0b0000000010000000, 500 },   // 7
-  { 0b0000000100000000, 500 },   // 8
-  { 0b0000001000000000, 500 },   // 9
-  { 0b0000010000000000, 500 },   // 10
-  { 0b0000100000000000, 500 },   // 11
-  { 0b0001000000000000, 500 },   // 12
-  { 0b0010000000000000, 500 },   // 13
-  { 0b0100000000000000, 500 },   // 14
-  { 0b1000000000000000, 500 },   // 15
-  { 0b1010101010101010, 500 },   // 16
-  { 0b1010101010101010, 500 },   // 17
-  { 0b1010101010101010, 500 },   // 18
-  { 0b1010101010101010, 500 },   // 19
-  { 0b0101010101010101, 500 },   // 20
-  { 0b0101010101010101, 500 },   // 21
-  { 0b0101010101010101, 500 },   // 22
-  { 0b0101010101010101, 500 },   // 23
-  { 0b1111111100000000, 500 },   // 24
-  { 0b1111111100000000, 500 },   // 25
-  { 0b1111111100000000, 500 },   // 26
-  { 0b1111111100000000, 500 },   // 27
-  { 0b0000000011111111, 500 },   // 28
-  { 0b0000000011111111, 500 },   // 29
-  { 0b0000000011111111, 500 },   // 30
-  { 0b0000000011111111, 500 },   // 31
-  { 0b0000000000000001, 500 },   // 32
-  { 0b0000000000000011, 500 },   // 33
-  { 0b0000000000000111, 500 },   // 34
-  { 0b0000000000001111, 500 },   // 35
-  { 0b0000000000011111, 500 },   // 36
-  { 0b0000000000111111, 500 },   // 37
-  { 0b0000000001111111, 500 },   // 38
-  { 0b0000000011111111, 500 },   // 39
-  { 0b0000000111111111, 500 },   // 40
-  { 0b0000001111111111, 500 },   // 41
-  { 0b0000011111111111, 500 },   // 42
-  { 0b0000111111111111, 500 },   // 43
-  { 0b0001111111111111, 500 },   // 44
-  { 0b0011111111111111, 500 },   // 45
-  { 0b0111111111111111, 500 },   // 46
-  { 0b1111111111111111, 500 },   // 47
-  { 0b1111111111111110, 500 },   // 48
-  { 0b1111111111111100, 500 },   // 49
-  { 0b1111111111111000, 500 },   // 50
-  { 0b1111111111110000, 500 },   // 51
-  { 0b1111111111100000, 500 },   // 52
-  { 0b1111111111000000, 500 },   // 53
-  { 0b1111111110000000, 500 },   // 54
-  { 0b1111111100000000, 500 },   // 55
-  { 0b1111111000000000, 500 },   // 56
-  { 0b1111110000000000, 500 },   // 57
-  { 0b1111100000000000, 500 },   // 58
-  { 0b1111000000000000, 500 },   // 59
-  { 0b1110000000000000, 500 },   // 60
-  { 0b1100000000000000, 500 },   // 61
-  { 0b1000000000000000, 500 },   // 62
-  { 0b0000000000000000, 500 },   // 63
+  { 0b0000000000000000, 500 },   // 0
+  { 0b0000000000000001, 500 },   // 1
+  { 0b0000000000000010, 500 },   // 2
+  { 0b0000000000000100, 500 },   // 3
+  { 0b0000000000001000, 500 },   // 4
+  { 0b0000000000010000, 500 },   // 5
+  { 0b0000000000100000, 500 },   // 6
+  { 0b0000000001000000, 500 },   // 7
+  { 0b0000000010000000, 500 },   // 8
+  { 0b0000000100000000, 500 },   // 9
+  { 0b0000001000000000, 500 },   // 10
+  { 0b0000010000000000, 500 },   // 11
+  { 0b0000100000000000, 500 },   // 12
+  { 0b0001000000000000, 500 },   // 13
+  { 0b0010000000000000, 500 },   // 14
+  { 0b0100000000000000, 500 },   // 15
+  { 0b1000000000000000, 500 },   // 16
+  { 0b0100000000000000, 500 },   // 17
+  { 0b0010000000000000, 500 },   // 18
+  { 0b0001000000000000, 500 },   // 19
+  { 0b0000100000000000, 500 },   // 20
+  { 0b0000010000000000, 500 },   // 21
+  { 0b0000001000000000, 500 },   // 22
+  { 0b0000000100000000, 500 },   // 23
+  { 0b0000000010000000, 500 },   // 24
+  { 0b0000000001000000, 500 },   // 25
+  { 0b0000000000100000, 500 },   // 26
+  { 0b0000000000010000, 500 },   // 27
+  { 0b0000000000001000, 500 },   // 28
+  { 0b0000000000000100, 500 },   // 29
+  { 0b0000000000000010, 500 },   // 30
+  { 0b0000000000000001, 500 },   // 31
 };
 #define PATTERN1_STEPS (sizeof(pattern1) / sizeof(pattern1[0]))
+
+#define PATTERN_FILE "/pattern.txt"
+#define MAX_PATTERN_STEPS 2000           // 16 KB of steps
+#define MAX_PATTERN_FILE_BYTES 65536     // upload size limit
+#define MAX_STEP_MS 3600000UL            // one hour
+std::vector<PatternStep> pattern;        // steps being played - only loop() touches it
+std::vector<PatternStep> *pendingPattern = nullptr;   // new steps from an upload, swapped in by loop()
+portMUX_TYPE patternMux = portMUX_INITIALIZER_UNLOCKED;
+volatile size_t patternStepCount = 0;    // for the setup page (runs in the web server's task)
+volatile bool patternFromFile = false;   // false = built-in pattern1[]
 
 // ----- SX1509 I/O expander - one board, its address is found at startup (FindSX1509()) -----
 #define DEFINED_OUTPUTS 16

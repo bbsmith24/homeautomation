@@ -4,7 +4,7 @@
     License: This code is public domain but you buy me a beer if you use this and we meet someday (Beerware License).
 
     Copy of ChristmasLights with MQTT and the setup page removed. Instead of taking
-    "MQTTXMAS/Command" messages, loop() plays pattern1 (DeviceSpecific.h) over and over.
+    "MQTTXMAS/Command" messages, loop() plays the pattern file uploaded on the setup page.
     WiFi only runs its own access point (StartAP()) - it never joins a network. The access point
     serves a setup page at / (current time - sets the ESP32 clock from the browser - plus display
     start/end times) and ElegantOTA updates at /update. The pattern only plays inside the display window.
@@ -37,6 +37,14 @@ void onOTAStart();
 void onOTAProgress(size_t current, size_t final);
 void onOTAEnd(bool success);
 void Setup_WebPages();
+bool ParsePattern(const String &text, std::vector<PatternStep> &steps, String &err);
+void UseBuiltInPattern();
+void LoadPattern();
+void TakePendingPattern();
+void PatternUploadChunk(AsyncWebServerRequest *request, const String &filename, size_t index, uint8_t *data, size_t len, bool final);
+String PatternInfoString();
+String patternUpload;              // pattern file being uploaded (web server's task only)
+bool patternUploadTooBig = false;
 void LoadSettings();
 void ApplyTimeZone(int offsetMin);
 bool SetClockFromRequest(AsyncWebServerRequest *request);
@@ -45,6 +53,9 @@ String ClockString();
 String MinutesToHHMM(int minutes);
 int HHMMToMinutes(const String &hhmm);
 bool InDisplayWindow();
+LightsMode LightsModeNow();
+const char *LightsModeName(LightsMode mode);
+void EnterLightsMode(LightsMode mode);
 void CheckSchedule();
 void ShowScheduleStatus();
 
@@ -52,12 +63,12 @@ void ShowScheduleStatus();
 size_t patternStep = 0;               // step currently shown
 unsigned long stepStartMillis = 0;    // when it was shown
 //
-// show one pattern1 step - this controller's word as the same 16 character '0'/'1' string
+// show one pattern step - this controller's word as the same 16 character '0'/'1' string
 // the MQTT command carried (first character = bit 15 = port 1), then UpdateLights() as before
 //
 void ShowStep(size_t stepIdx)
 {
-  uint16_t bits = pattern1[stepIdx].bits;
+  uint16_t bits = pattern[stepIdx].bits;
   char bitStr[DEFINED_OUTPUTS + 1];
   for(int idx = 0; idx < DEFINED_OUTPUTS; idx++)
   {
@@ -65,7 +76,7 @@ void ShowStep(size_t stepIdx)
   }
   bitStr[DEFINED_OUTPUTS] = '\0';
   #ifdef DEBUG_VERBOSE
-    Serial.printf("[Pattern] step %u: %s (%u ms)\n", (unsigned)stepIdx, bitStr, (unsigned)pattern1[stepIdx].durationMs);
+    Serial.printf("[Pattern] step %u: %s (%u ms)\n", (unsigned)stepIdx, bitStr, (unsigned)pattern[stepIdx].durationMs);
   #endif
   UpdateLights(String(bitStr));
 }
@@ -77,14 +88,14 @@ void ShowStep(size_t stepIdx)
 //
 void PlayPattern()
 {
-  if(millis() - stepStartMillis < pattern1[patternStep].durationMs)
+  if(millis() - stepStartMillis < pattern[patternStep].durationMs)
   {
     return;
   }
-  stepStartMillis += pattern1[patternStep].durationMs;
-  patternStep = (patternStep + 1) % PATTERN1_STEPS;
+  stepStartMillis += pattern[patternStep].durationMs;
+  patternStep = (patternStep + 1) % pattern.size();
   // way behind (e.g. a long stall) - restart the timing rather than racing through steps to catch up
-  if(millis() - stepStartMillis >= pattern1[patternStep].durationMs)
+  if(millis() - stepStartMillis >= pattern[patternStep].durationMs)
   {
     stepStartMillis = millis();
   }
@@ -227,17 +238,17 @@ void setup()
     #endif
     for(;;); // Don't proceed, loop forever
   }
+  // pattern file from flash - built-in pattern1 if there isn't a good one
+  LoadPattern();
+
   oledString[0] = DEVICE_NAME " " FW_VERSION;
-  sprintf(tmpStr, "pattern1 %u steps", (unsigned)PATTERN1_STEPS);
+  sprintf(tmpStr, "%s %u steps", patternFromFile ? "file" : "pattern1", (unsigned)pattern.size());
   oledString[1] = tmpStr;
   oledString[2] = "-----";
   oledString[3] = "-----";
   RefreshOLED(1);
 
   SetupSensors();
-  #ifdef DEBUG_VERBOSE
-    Serial.printf("[Pattern] pattern1: %u steps\n", (unsigned)PATTERN1_STEPS);
-  #endif
 
   // saved display window and time zone (the clock itself survives a restart, not a power cycle)
   LoadSettings();
@@ -247,18 +258,9 @@ void setup()
   Setup_WebPages();
   OTA_Setup();
 
-  // first step now if inside the display window, PlayPattern() takes it from here
-  lightsActive = InDisplayWindow();
-  patternStep = 0;
-  stepStartMillis = millis();
-  if(lightsActive)
-  {
-    ShowStep(patternStep);
-  }
-  else
-  {
-    UpdateLights("");   // all off
-  }
+  // lights for the current time - pattern step 0, all on or all off. PlayPattern() takes it from here
+  lightsMode = LightsModeNow();
+  EnterLightsMode(lightsMode);
   ShowScheduleStatus();
 }
 //
@@ -266,14 +268,175 @@ void setup()
 //
 void loop()
 {
+  TakePendingPattern();
   CheckSchedule();
-  if(lightsActive)
+  if(lightsMode == LIGHTS_PATTERN)
   {
     PlayPattern();
   }
   dnsServer.processNextRequest();
   ElegantOTA.loop();
 }
+// ================================ begin pattern file functions ================================
+// parse a pattern file into steps. One step per line: 16 '0'/'1' characters (first = port 1)
+// then the time in ms, separated by spaces/tabs. Blank lines and anything after '#' or '//' are
+// ignored; '{', '}', ',' and a "0b" prefix are skipped so lines copied from the old pattern1[]
+// array ({ 0b0000000000000001, 500 },) work too. On error returns false with the line in err
+//
+bool ParsePattern(const String &text, std::vector<PatternStep> &steps, String &err)
+{
+  steps.clear();
+  int lineNo = 0;
+  int pos = 0;
+  int textLen = text.length();
+  while(pos < textLen)
+  {
+    int eol = text.indexOf('\n', pos);
+    if(eol < 0)
+    {
+      eol = textLen;
+    }
+    String line = text.substring(pos, eol);
+    pos = eol + 1;
+    lineNo++;
+    int cut = line.indexOf('#');
+    if(cut >= 0)
+    {
+      line.remove(cut);
+    }
+    cut = line.indexOf("//");
+    if(cut >= 0)
+    {
+      line.remove(cut);
+    }
+    line.replace('{', ' ');
+    line.replace('}', ' ');
+    line.replace(',', ' ');
+    line.replace('\t', ' ');
+    line.replace('\r', ' ');
+    line.trim();
+    if(line.length() == 0)
+    {
+      continue;
+    }
+    char bitsTok[40], msTok[16], extraTok[8];
+    int count = sscanf(line.c_str(), "%39s %15s %7s", bitsTok, msTok, extraTok);
+    if(count != 2)
+    {
+      err = "line " + String(lineNo) + ": expected 16 bits then a time in ms, got \"" + line + "\"";
+      return false;
+    }
+    const char *bits = bitsTok;
+    if((bits[0] == '0') && ((bits[1] == 'b') || (bits[1] == 'B')))
+    {
+      bits += 2;
+    }
+    if(strlen(bits) != DEFINED_OUTPUTS)
+    {
+      err = "line " + String(lineNo) + ": need " + String(DEFINED_OUTPUTS) + " bits, got " + String(strlen(bits)) + " (\"" + bits + "\")";
+      return false;
+    }
+    uint16_t word = 0;
+    for(int idx = 0; idx < DEFINED_OUTPUTS; idx++)
+    {
+      if((bits[idx] != '0') && (bits[idx] != '1'))
+      {
+        err = "line " + String(lineNo) + ": bits can only be 0 or 1 (\"" + bits + "\")";
+        return false;
+      }
+      if(bits[idx] == '1')
+      {
+        word |= (1u << (15 - idx));   // first character = bit 15 = port 1
+      }
+    }
+    char *msEnd;
+    unsigned long ms = strtoul(msTok, &msEnd, 10);
+    if((*msEnd != '\0') || (msTok[0] == '-') || (ms < 1) || (ms > MAX_STEP_MS))
+    {
+      err = "line " + String(lineNo) + ": time must be 1 to " + String(MAX_STEP_MS) + " ms (\"" + msTok + "\")";
+      return false;
+    }
+    if(steps.size() >= MAX_PATTERN_STEPS)
+    {
+      err = "line " + String(lineNo) + ": more than " + String(MAX_PATTERN_STEPS) + " steps";
+      return false;
+    }
+    steps.push_back({ word, (uint32_t)ms });
+  }
+  if(steps.empty())
+  {
+    err = "no steps in the file";
+    return false;
+  }
+  return true;
+}
+// the pattern used with no (good) pattern file: the built-in pattern1[] (DeviceSpecific.h)
+void UseBuiltInPattern()
+{
+  pattern.assign(pattern1, pattern1 + PATTERN1_STEPS);
+  patternStepCount = pattern.size();
+  patternFromFile = false;
+}
+// at startup: mount LittleFS (formats the data partition the first time) and load PATTERN_FILE
+void LoadPattern()
+{
+  UseBuiltInPattern();
+  if(!LittleFS.begin(true))
+  {
+    #ifdef DEBUG_VERBOSE
+      Serial.println("[Pattern] LittleFS mount failed - using built-in pattern1");
+    #endif
+    return;
+  }
+  if(!LittleFS.exists(PATTERN_FILE))
+  {
+    #ifdef DEBUG_VERBOSE
+      Serial.println("[Pattern] no pattern file - using built-in pattern1");
+    #endif
+    return;
+  }
+  File file = LittleFS.open(PATTERN_FILE, "r");
+  String text = file.readString();
+  file.close();
+  String err;
+  std::vector<PatternStep> steps;
+  if(!ParsePattern(text, steps, err))
+  {
+    #ifdef DEBUG_VERBOSE
+      Serial.printf("[Pattern] %s: %s - using built-in pattern1\n", PATTERN_FILE, err.c_str());
+    #endif
+    return;
+  }
+  pattern.swap(steps);
+  patternStepCount = pattern.size();
+  patternFromFile = true;
+  #ifdef DEBUG_VERBOSE
+    Serial.printf("[Pattern] %u steps from %s\n", (unsigned)pattern.size(), PATTERN_FILE);
+  #endif
+}
+// loop(): swap in steps from an upload (made in the web server's task) and start them at step 0
+void TakePendingPattern()
+{
+  if(pendingPattern == nullptr)
+  {
+    return;
+  }
+  portENTER_CRITICAL(&patternMux);
+  std::vector<PatternStep> *steps = pendingPattern;
+  pendingPattern = nullptr;
+  portEXIT_CRITICAL(&patternMux);
+  pattern.swap(*steps);
+  delete steps;
+  #ifdef DEBUG_VERBOSE
+    Serial.printf("[Pattern] new pattern, %u steps\n", (unsigned)pattern.size());
+  #endif
+  patternStep = 0;
+  if(lightsMode == LIGHTS_PATTERN)
+  {
+    EnterLightsMode(LIGHTS_PATTERN);
+  }
+}
+// ================================ end pattern file functions ================================
 // ================================ begin clock/schedule functions ================================
 // clock counts as set once it's past CLOCK_VALID_EPOCH - it starts at 1970 after power-up
 bool ClockSet()
@@ -382,8 +545,51 @@ bool InDisplayWindow()
   }
   return (nowMin >= displayStartMin) || (nowMin < displayEndMin);
 }
-// once a second: start the pattern from step 0 when the window opens, all lights off when it
-// closes, and keep OLED line 1 (time and window) current
+// what the lights should be doing now: off outside the display window; inside it the pattern for
+// the first PATTERN_RUN_MIN of every PATTERN_CYCLE_MIN (counted from local midnight, so it lines
+// up with the clock) and all on for the rest. Before the clock is set the same cycle runs on
+// time since power-up
+LightsMode LightsModeNow()
+{
+  if(!InDisplayWindow())
+  {
+    return LIGHTS_OFF;
+  }
+  time_t now = time(nullptr);
+  struct tm tmNow;
+  localtime_r(&now, &tmNow);
+  long secOfDay = tmNow.tm_hour * 3600L + tmNow.tm_min * 60L + tmNow.tm_sec;
+  return ((secOfDay % (PATTERN_CYCLE_MIN * 60L)) < (PATTERN_RUN_MIN * 60L)) ? LIGHTS_PATTERN : LIGHTS_ALL_ON;
+}
+const char *LightsModeName(LightsMode mode)
+{
+  switch(mode)
+  {
+    case LIGHTS_OFF:     return "off";
+    case LIGHTS_PATTERN: return "pattern";
+    default:             return "all on";
+  }
+}
+// switch the outputs to a mode - the pattern always starts again from step 0
+void EnterLightsMode(LightsMode mode)
+{
+  #ifdef DEBUG_VERBOSE
+    Serial.printf("[Schedule] lights %s at %s\n", LightsModeName(mode), ClockString().c_str());
+  #endif
+  if(mode == LIGHTS_PATTERN)
+  {
+    patternStep = 0;
+    stepStartMillis = millis();
+    ShowStep(patternStep);
+  }
+  else
+  {
+    // UpdateLights() treats missing characters as off, so "" = all off
+    UpdateLights((mode == LIGHTS_ALL_ON) ? String("1111111111111111").substring(0, DEFINED_OUTPUTS) : String(""));
+  }
+}
+// once a second: change the lights when the mode changes (window opens/closes, pattern period
+// starts/ends), and keep OLED line 1 (time, mode and window) current
 void CheckSchedule()
 {
   static unsigned long lastCheckMillis = 0;
@@ -393,23 +599,11 @@ void CheckSchedule()
     return;
   }
   lastCheckMillis = millis();
-  bool active = InDisplayWindow();
-  if(active != lightsActive)
+  LightsMode mode = LightsModeNow();
+  if(mode != lightsMode)
   {
-    lightsActive = active;
-    #ifdef DEBUG_VERBOSE
-      Serial.printf("[Schedule] %s at %s\n", active ? "display window open" : "display window closed", ClockString().c_str());
-    #endif
-    if(active)
-    {
-      patternStep = 0;
-      stepStartMillis = millis();
-      ShowStep(patternStep);
-    }
-    else
-    {
-      UpdateLights("");   // all off
-    }
+    lightsMode = mode;
+    EnterLightsMode(mode);
     statusDirty = true;
   }
   time_t now = time(nullptr);
@@ -421,7 +615,8 @@ void CheckSchedule()
     ShowScheduleStatus();
   }
 }
-// OLED line 1: "HH:MM ON 17:00-23:00" once the clock is set, the setup address until then
+// OLED line 1: "HH:MM PAT 17:00-23:00" (PAT / ALL on / OFF) once the clock is set, the setup
+// address until then
 void ShowScheduleStatus()
 {
   if(otaRunning)
@@ -433,13 +628,14 @@ void ShowScheduleStatus()
     time_t now = time(nullptr);
     struct tm tmNow;
     localtime_r(&now, &tmNow);
+    const char *modeStr = (lightsMode == LIGHTS_PATTERN) ? "PAT" : ((lightsMode == LIGHTS_ALL_ON) ? "ALL" : "OFF");
     if(displayStartMin == displayEndMin)
     {
-      sprintf(tmpStr, "%02d:%02d %s all day", tmNow.tm_hour, tmNow.tm_min, lightsActive ? "ON" : "OFF");
+      sprintf(tmpStr, "%02d:%02d %s all day", tmNow.tm_hour, tmNow.tm_min, modeStr);
     }
     else
     {
-      sprintf(tmpStr, "%02d:%02d %s %s-%s", tmNow.tm_hour, tmNow.tm_min, lightsActive ? "ON" : "OFF",
+      sprintf(tmpStr, "%02d:%02d %s %s-%s", tmNow.tm_hour, tmNow.tm_min, modeStr,
         MinutesToHHMM(displayStartMin).c_str(), MinutesToHHMM(displayEndMin).c_str());
     }
   }
@@ -496,7 +692,7 @@ input,button{font-size:1.2em}
 <h2>{{NAME}} {{VERSION}}</h2>
 <p>Current time: <span class="t" id="browser"></span></p>
 <p>Controller clock: <span class="t" id="esp">{{ESPTIME}}</span></p>
-<p>Lights: <b>{{STATE}}</b></p>
+<p>Lights: <b id="state">{{STATE}}</b></p>
 <form method="post" action="/save" onsubmit="fillTime()">
 <label for="start">Display start time</label>
 <input type="time" id="start" name="start" value="{{START}}" required>
@@ -505,10 +701,23 @@ input,button{font-size:1.2em}
 <input type="hidden" id="epoch" name="epoch"><input type="hidden" id="tzoff" name="tzoff">
 <p><button type="submit">Save</button></p>
 </form>
-<p class="note">Same start and end time = lights run all day. A start later than the end runs
+<p class="note">Inside the display window the pattern plays for the first {{RUN}} minutes of every
+{{CYCLE}} (on the clock: :00, :15, ...) and all lights are on the rest of the time; outside it all
+lights are off. Same start and end time = all day. A start later than the end runs
 overnight (e.g. 17:00 to 01:00). The controller clock is set from this device's time when this
 page opens; it is lost when power is removed, so open this page again after a power cut or a
 daylight saving change.</p>
+<h3>Pattern</h3>
+<p>Current pattern: <b id="pattern">{{PATTERN}}</b></p>
+<form id="upform">
+<input type="file" id="patfile" accept=".txt,text/plain" required>
+<p><button type="submit">Upload pattern</button></p>
+</form>
+<p id="upmsg"></p>
+<p class="note">One step per line: 16 characters of 0/1 (first = port 1, 1 = on) then the step's
+time in ms, e.g. <code>1000000000000001 500</code>. Blank lines and anything after # are ignored.
+A file with an error is rejected and the current pattern keeps playing.</p>
+<p><a href="/pattern.txt">Download current pattern file</a></p>
 <p><a href="/update">Firmware update</a></p>
 <script>
 function $(id){return document.getElementById(id);}
@@ -518,9 +727,53 @@ tick();setInterval(tick,1000);
 fillTime();
 fetch('/settime',{method:'POST',body:new URLSearchParams({epoch:$('epoch').value,tzoff:$('tzoff').value})})
  .then(function(r){return r.text();}).then(function(t){$('esp').textContent=t;});
+// controller clock and lights status, once a second - the next request waits for the last one
+function poll(){
+ fetch('/status').then(function(r){return r.json();})
+  .then(function(s){$('esp').textContent=s.time;$('state').textContent=s.state;})
+  .catch(function(){$('state').textContent='controller not responding';})
+  .then(function(){setTimeout(poll,1000);});
+}
+setTimeout(poll,1000);
+// pattern upload - stays on this page and shows the controller's answer
+$('upform').addEventListener('submit',function(e){
+ e.preventDefault();
+ var f=$('patfile').files[0];if(!f)return;
+ var fd=new FormData();fd.append('pattern',f,f.name);
+ $('upmsg').textContent='Uploading...';
+ fetch('/pattern',{method:'POST',body:fd})
+  .then(function(r){return r.text().then(function(t){return {ok:r.ok,t:t};});})
+  .then(function(x){$('upmsg').textContent=(x.ok?'':'Rejected - ')+x.t;if(x.ok)$('pattern').textContent=x.t;})
+  .catch(function(){$('upmsg').textContent='Upload failed - controller not responding';});
+});
 </script>
 </body></html>)rawliteral";
 
+// lights status for the setup page - from lightsMode, what loop() is actually doing
+String LightsStateString()
+{
+  if(lightsMode == LIGHTS_OFF)
+  {
+    return "off (outside display window)";
+  }
+  String state = (lightsMode == LIGHTS_PATTERN) ? "pattern" : "all on";
+  char buf[40];   // not tmpStr - this runs in the web server's task, loop() uses tmpStr
+  snprintf(buf, sizeof(buf), " (pattern %d of every %d min", PATTERN_RUN_MIN, PATTERN_CYCLE_MIN);
+  state += buf;
+  if(!ClockSet())
+  {
+    state += ", clock not set - window ignored)";
+  }
+  else if(displayStartMin == displayEndMin)
+  {
+    state += ", all day)";
+  }
+  else
+  {
+    state += ", inside display window)";
+  }
+  return state;
+}
 void SendSetupPage(AsyncWebServerRequest *request)
 {
   String page = FPSTR(SETUP_PAGE);
@@ -529,30 +782,27 @@ void SendSetupPage(AsyncWebServerRequest *request)
   page.replace("{{ESPTIME}}", ClockString());
   page.replace("{{START}}", MinutesToHHMM(displayStartMin));
   page.replace("{{END}}", MinutesToHHMM(displayEndMin));
-  String state;
-  if(!ClockSet())
-  {
-    state = "on (clock not set - schedule ignored)";
-  }
-  else if(displayStartMin == displayEndMin)
-  {
-    state = "on (all day)";
-  }
-  else
-  {
-    state = InDisplayWindow() ? "on (inside display window)" : "off (outside display window)";
-  }
-  page.replace("{{STATE}}", state);
+  page.replace("{{STATE}}", LightsStateString());
+  page.replace("{{RUN}}", String(PATTERN_RUN_MIN));
+  page.replace("{{CYCLE}}", String(PATTERN_CYCLE_MIN));
+  page.replace("{{PATTERN}}", PatternInfoString());
   request->send(200, "text/html", page);
 }
 //
-// / and /setup - setup page, /settime - set the clock (POST epoch, tzoff),
-// /save - display window plus clock (POST start, end, epoch, tzoff)
+// / and /setup - setup page, /status - controller clock and lights status (JSON, polled by the
+// page), /settime - set the clock (POST epoch, tzoff), /save - display window plus clock
+// (POST start, end, epoch, tzoff)
 //
 void Setup_WebPages()
 {
   server.on("/", HTTP_GET, SendSetupPage);
   server.on("/setup", HTTP_GET, SendSetupPage);
+  server.on("/status", HTTP_GET, [](AsyncWebServerRequest *request)
+  {
+    // both strings are fixed text/digits - nothing that needs JSON escaping
+    String json = "{\"time\":\"" + ClockString() + "\",\"state\":\"" + LightsStateString() + "\"}";
+    request->send(200, "application/json", json);
+  });
   server.on("/settime", HTTP_POST, [](AsyncWebServerRequest *request)
   {
     if(!SetClockFromRequest(request))
@@ -584,6 +834,80 @@ void Setup_WebPages()
     #endif
     request->redirect("/");
   });
+  // pattern file upload: the file arrives in chunks (PatternUploadChunk), then this checks it,
+  // saves it to flash and hands the steps to loop(). A bad file changes nothing
+  server.on("/pattern", HTTP_POST, [](AsyncWebServerRequest *request)
+  {
+    if(patternUploadTooBig)
+    {
+      patternUpload = String();
+      request->send(400, "text/plain", "file is bigger than " + String(MAX_PATTERN_FILE_BYTES) + " bytes");
+      return;
+    }
+    std::vector<PatternStep> *steps = new std::vector<PatternStep>();
+    String err;
+    if(!ParsePattern(patternUpload, *steps, err))
+    {
+      delete steps;
+      patternUpload = String();
+      request->send(400, "text/plain", err);
+      return;
+    }
+    File file = LittleFS.open(PATTERN_FILE, "w");
+    size_t written = file ? file.print(patternUpload) : 0;
+    if(file)
+    {
+      file.close();
+    }
+    bool saved = (written == patternUpload.length());
+    patternUpload = String();
+    // play it either way - if it couldn't be saved it's lost at the next restart
+    patternStepCount = steps->size();
+    patternFromFile = true;
+    portENTER_CRITICAL(&patternMux);
+    std::vector<PatternStep> *old = pendingPattern;
+    pendingPattern = steps;
+    portEXIT_CRITICAL(&patternMux);
+    delete old;   // an earlier upload loop() hadn't taken yet
+    #ifdef DEBUG_VERBOSE
+      Serial.printf("[Pattern] uploaded %u steps%s\n", (unsigned)patternStepCount, saved ? "" : " - SAVE FAILED");
+    #endif
+    request->send(200, "text/plain", PatternInfoString() + (saved ? "" : " - but saving to flash failed, it will be lost at restart"));
+  }, PatternUploadChunk);
+  // the saved pattern file, as uploaded
+  server.on("/pattern.txt", HTTP_GET, [](AsyncWebServerRequest *request)
+  {
+    if(!LittleFS.exists(PATTERN_FILE))
+    {
+      request->send(404, "text/plain", "no pattern file uploaded yet");
+      return;
+    }
+    request->send(LittleFS, PATTERN_FILE, "text/plain", true);   // true = download
+  });
+}
+// collect an uploaded pattern file - called for each chunk, index = offset of this chunk
+void PatternUploadChunk(AsyncWebServerRequest *request, const String &filename, size_t index, uint8_t *data, size_t len, bool final)
+{
+  if(index == 0)
+  {
+    patternUpload = String();
+    patternUploadTooBig = false;
+  }
+  if(patternUploadTooBig || (index + len > MAX_PATTERN_FILE_BYTES))
+  {
+    patternUploadTooBig = true;
+    return;
+  }
+  patternUpload.concat((const char *)data, len);
+}
+// pattern summary for the setup page
+String PatternInfoString()
+{
+  if(!patternFromFile)
+  {
+    return "built-in pattern1, " + String((unsigned)patternStepCount) + " steps (no file uploaded)";
+  }
+  return String((unsigned)patternStepCount) + " steps from the uploaded file";
 }
 // ElegantOTA serves /update - everything else redirects to the setup page
 void OTA_Setup()
