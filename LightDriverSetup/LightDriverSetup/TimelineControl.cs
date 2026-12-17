@@ -1,0 +1,825 @@
+using System.ComponentModel;
+using System.Drawing.Drawing2D;
+
+namespace LightDriverSetup;
+
+// The sequence editor: one row per light, grouped under its controller, time across in 100 ms
+// steps. Drag along an empty part of a row to add an on-time, drag a bar to move it, drag either
+// end to change its length. Double-click a name to rename it; right-click for more.
+internal sealed class TimelineControl : Control
+{
+    // sizes at 96 dpi
+    private const int NameWidthBase = 190;
+    private const int RulerHeightBase = 30;
+    private const int RowHeightBase = 24;
+    private const int GroupHeightBase = 26;
+    private const int EdgeGripBase = 5;
+    private const double MinPxPerStep = 0.5;
+    private const double MaxPxPerStep = 80;
+
+    // one colour per port
+    private static readonly Color[] Palette =
+    {
+        Color.FromArgb(0xE6, 0x19, 0x4B), Color.FromArgb(0x3C, 0xB4, 0x4B), Color.FromArgb(0x43, 0x63, 0xD8), Color.FromArgb(0xF5, 0x82, 0x31),
+        Color.FromArgb(0x91, 0x1E, 0xB4), Color.FromArgb(0x42, 0xD4, 0xF4), Color.FromArgb(0xF0, 0x32, 0xE6), Color.FromArgb(0xBF, 0xEF, 0x45),
+        Color.FromArgb(0xFA, 0xBE, 0xD4), Color.FromArgb(0x46, 0x99, 0x90), Color.FromArgb(0xDC, 0xBE, 0xFF), Color.FromArgb(0x9A, 0x63, 0x24),
+        Color.FromArgb(0xFF, 0xE1, 0x19), Color.FromArgb(0x80, 0x00, 0x00), Color.FromArgb(0xAA, 0xFF, 0xC3), Color.FromArgb(0x00, 0x00, 0x75),
+    };
+
+    private enum RowKind { Group, Light }
+
+    private sealed record Row(RowKind Kind, int Controller, int Light, int Top, int Height);
+
+    private enum DragMode { None, Create, Move, ResizeStart, ResizeEnd }
+
+    private readonly HScrollBar hScroll = new() { Dock = DockStyle.Bottom };
+    private readonly VScrollBar vScroll = new() { Dock = DockStyle.Right };
+    private readonly ContextMenuStrip menu = new();
+    private readonly List<Row> rows = new();
+    private Project project = Project.CreateDefault();
+    private double pxPerStep = 10;
+    private int contentHeight;
+    private int currentController;
+    private int? playheadMs;
+
+    private DragMode drag = DragMode.None;
+    private Light? dragLight;
+    private Bar? dragBar;
+    private int dragAnchorMs, dragLo, dragHi, dragDurMs;
+    private double dragGrabMs;
+    private string? dragBefore;
+
+    private Light? selectedLight;
+    private Bar? selectedBar;
+
+    // a change was made - the argument is the project as JSON from before it (for undo)
+    public event Action<string>? Committed;
+    public event Action<string>? HoverText;
+    public event Action? CurrentControllerChanged;
+    public event Action<int>? RenameControllerRequested;
+    public event Action<int>? RemoveControllerRequested;
+
+    public TimelineControl()
+    {
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint |
+                 ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
+        BackColor = Color.White;
+        TabStop = true;
+        // vScroll is docked first (higher index), so it runs full height and hScroll stops beside it
+        Controls.Add(hScroll);
+        Controls.Add(vScroll);
+        hScroll.ValueChanged += (_, _) => Invalidate();
+        vScroll.ValueChanged += (_, _) => Invalidate();
+        RebuildRows();
+    }
+
+    [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public Project Project
+    {
+        get => project;
+        set
+        {
+            EndDrag(commit: false);
+            project = value;
+            RefreshAll();
+            CurrentControllerChanged?.Invoke();
+        }
+    }
+
+    [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public int CurrentController
+    {
+        get => currentController;
+        set
+        {
+            int index = Math.Clamp(value, 0, Math.Max(0, project.Controllers.Count - 1));
+            if (index == currentController)
+            {
+                return;
+            }
+            currentController = index;
+            Invalidate();
+            CurrentControllerChanged?.Invoke();
+        }
+    }
+
+    // red line across the rows while the preview plays; null hides it
+    [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public int? PlayheadMs
+    {
+        get => playheadMs;
+        set
+        {
+            playheadMs = value;
+            Invalidate();
+        }
+    }
+
+    // call after the main form changes the project (controllers, length)
+    public void RefreshAll()
+    {
+        ClearStaleSelection();
+        currentController = Math.Clamp(currentController, 0, Math.Max(0, project.Controllers.Count - 1));
+        RebuildRows();
+    }
+
+    // make a controller current and scroll its rows into view
+    public void ShowController(int index)
+    {
+        CurrentController = index;
+        var row = rows.FirstOrDefault(r => r.Kind == RowKind.Group && r.Controller == currentController);
+        if (row != null)
+        {
+            SetScrollY(row.Top);
+        }
+    }
+
+    public void Zoom(double factor) => ZoomAt(factor, NameWidth + (ViewRight - NameWidth) / 2);
+
+    public void ZoomToFit()
+    {
+        double steps = project.LengthMs / (double)Project.StepMs;
+        pxPerStep = Math.Clamp((ViewRight - NameWidth - S(20)) / steps, MinPxPerStep, MaxPxPerStep);
+        UpdateScrollbars();
+        SetScrollX(0);
+        Invalidate();
+    }
+
+    // keep the playhead on screen
+    public void EnsureVisible(int ms)
+    {
+        int x = MsToX(ms);
+        if (x < NameWidth || x > ViewRight - S(20))
+        {
+            SetScrollX((int)Math.Round(ms / (double)Project.StepMs * pxPerStep) - S(40));
+        }
+    }
+
+    public static string FormatTime(long ms)
+    {
+        if (ms < 60000)
+        {
+            return $"{ms / 1000.0:0.0} s";
+        }
+        return $"{ms / 60000}:{ms % 60000 / 1000.0:00.0}";
+    }
+
+    // ------------------------------------------------------------------ layout
+
+    private int S(int value) => (int)Math.Round(value * DeviceDpi / 96.0);
+    private int NameWidth => S(NameWidthBase);
+    private int RulerHeight => S(RulerHeightBase);
+    private int ViewRight => ClientSize.Width - vScroll.Width;
+    private int ViewBottom => ClientSize.Height - hScroll.Height;
+    private int ScrollX => hScroll.Value;
+    private int ScrollY => vScroll.Value;
+
+    private void RebuildRows()
+    {
+        rows.Clear();
+        int y = 0;
+        for (int c = 0; c < project.Controllers.Count; c++)
+        {
+            rows.Add(new Row(RowKind.Group, c, -1, y, S(GroupHeightBase)));
+            y += S(GroupHeightBase);
+            for (int l = 0; l < project.Controllers[c].Lights.Count; l++)
+            {
+                rows.Add(new Row(RowKind.Light, c, l, y, S(RowHeightBase)));
+                y += S(RowHeightBase);
+            }
+        }
+        contentHeight = y;
+        UpdateScrollbars();
+        Invalidate();
+    }
+
+    private void UpdateScrollbars()
+    {
+        int contentWidth = (int)Math.Ceiling(project.LengthMs / (double)Project.StepMs * pxPerStep) + S(60);
+        Configure(hScroll, contentWidth, ViewRight - NameWidth, S(20));
+        Configure(vScroll, contentHeight + S(10), ViewBottom - RulerHeight, S(RowHeightBase));
+    }
+
+    private static void Configure(ScrollBar bar, int content, int view, int small)
+    {
+        view = Math.Max(1, view);
+        bar.Minimum = 0;
+        bar.Maximum = Math.Max(0, content - 1);
+        bar.LargeChange = view;
+        bar.SmallChange = small;
+        bar.Enabled = content > view;
+        int max = Math.Max(0, bar.Maximum - bar.LargeChange + 1);
+        if (bar.Value > max)
+        {
+            bar.Value = max;
+        }
+    }
+
+    private void SetScrollX(int value) => hScroll.Value = Math.Clamp(value, 0, Math.Max(0, hScroll.Maximum - hScroll.LargeChange + 1));
+
+    private void SetScrollY(int value) => vScroll.Value = Math.Clamp(value, 0, Math.Max(0, vScroll.Maximum - vScroll.LargeChange + 1));
+
+    private void ZoomAt(double factor, int anchorX)
+    {
+        double anchorMs = XToMs(anchorX);
+        pxPerStep = Math.Clamp(pxPerStep * factor, MinPxPerStep, MaxPxPerStep);
+        UpdateScrollbars();
+        SetScrollX((int)Math.Round(anchorMs / Project.StepMs * pxPerStep) - (anchorX - NameWidth));
+        Invalidate();
+    }
+
+    protected override void OnResize(EventArgs e)
+    {
+        base.OnResize(e);
+        UpdateScrollbars();
+    }
+
+    protected override void OnDpiChangedAfterParent(EventArgs e)
+    {
+        base.OnDpiChangedAfterParent(e);
+        RebuildRows();
+    }
+
+    private int MsToX(long ms) => NameWidth + (int)Math.Round(ms / (double)Project.StepMs * pxPerStep) - ScrollX;
+
+    private double XToMs(int x) => (x - NameWidth + ScrollX) / pxPerStep * Project.StepMs;
+
+    private static int SnapRound(double ms) => (int)Math.Round(ms / Project.StepMs, MidpointRounding.AwayFromZero) * Project.StepMs;
+
+    private static int SnapFloor(double ms) => (int)Math.Floor(ms / Project.StepMs) * Project.StepMs;
+
+    private Row? RowAt(int y)
+    {
+        if (y < RulerHeight || y >= ViewBottom)
+        {
+            return null;
+        }
+        int contentY = y - RulerHeight + ScrollY;
+        return rows.FirstOrDefault(r => contentY >= r.Top && contentY < r.Top + r.Height);
+    }
+
+    private int RowY(Row row) => RulerHeight + row.Top - ScrollY;
+
+    private Light LightOf(Row row) => project.Controllers[row.Controller].Lights[row.Light];
+
+    // the bar under x and which part of it: an end (resize) or the middle (move)
+    private (Bar? bar, DragMode mode) HitBar(Light light, int x)
+    {
+        int grip = S(EdgeGripBase);
+        foreach (var bar in light.Bars)
+        {
+            int x1 = MsToX(bar.StartMs), x2 = MsToX(bar.EndMs);
+            if (x < x1 - grip || x > x2 + grip)
+            {
+                continue;
+            }
+            int edge = Math.Min(grip, (x2 - x1) / 3);
+            if (x <= x1 + edge)
+            {
+                return (bar, DragMode.ResizeStart);
+            }
+            if (x >= x2 - edge)
+            {
+                return (bar, DragMode.ResizeEnd);
+            }
+            return (bar, DragMode.Move);
+        }
+        return (null, DragMode.None);
+    }
+
+    // how far a bar can go without running into its neighbours
+    private (int lo, int hi) Limits(Light light, Bar bar)
+    {
+        int lo = 0, hi = project.LengthMs;
+        foreach (var other in light.Bars)
+        {
+            if (ReferenceEquals(other, bar))
+            {
+                continue;
+            }
+            if (other.StartMs < bar.StartMs)
+            {
+                lo = Math.Max(lo, other.EndMs);
+            }
+            else
+            {
+                hi = Math.Min(hi, other.StartMs);
+            }
+        }
+        return (lo, hi);
+    }
+
+    // the gap around an off time, or null if the light is on there / the gap is too small
+    private (int lo, int hi)? FreeSpace(Light light, int ms)
+    {
+        if (ms < 0 || ms >= project.LengthMs)
+        {
+            return null;
+        }
+        int lo = 0, hi = project.LengthMs;
+        foreach (var bar in light.Bars)
+        {
+            if (bar.StartMs <= ms && ms < bar.EndMs)
+            {
+                return null;
+            }
+            if (bar.EndMs <= ms)
+            {
+                lo = Math.Max(lo, bar.EndMs);
+            }
+            else
+            {
+                hi = Math.Min(hi, bar.StartMs);
+            }
+        }
+        return hi - lo >= Project.StepMs ? (lo, hi) : null;
+    }
+
+    // ------------------------------------------------------------------ editing
+
+    private void Change(Action edit)
+    {
+        string before = project.ToJson();
+        edit();
+        ClearStaleSelection();
+        Invalidate();
+        CommitIfChanged(before);
+    }
+
+    private void CommitIfChanged(string? before)
+    {
+        if (before != null && before != project.ToJson())
+        {
+            Committed?.Invoke(before);
+        }
+    }
+
+    private void ClearStaleSelection()
+    {
+        if (selectedBar == null)
+        {
+            return;
+        }
+        if (selectedLight == null || !selectedLight.Bars.Contains(selectedBar) ||
+            !project.Controllers.Any(c => c.Lights.Contains(selectedLight)))
+        {
+            selectedBar = null;
+            selectedLight = null;
+        }
+    }
+
+    private void DeleteBar(Light light, Bar bar) => Change(() => light.Bars.Remove(bar));
+
+    private void RenameLight(Row row)
+    {
+        var light = LightOf(row);
+        string? name = Prompt.Show(FindForm(), "Rename light",
+            $"Name for port {row.Light + 1} of {project.Controllers[row.Controller].Name}:", light.Name);
+        if (!string.IsNullOrWhiteSpace(name))
+        {
+            Change(() => light.Name = name.Trim());
+        }
+    }
+
+    private void EndDrag(bool commit)
+    {
+        if (drag == DragMode.None)
+        {
+            return;
+        }
+        drag = DragMode.None;
+        Capture = false;
+        dragLight?.SortBars();
+        if (commit)
+        {
+            CommitIfChanged(dragBefore);
+        }
+        dragBefore = null;
+        dragLight = null;
+        dragBar = null;
+        Invalidate();
+    }
+
+    private static string BarText(Bar bar) =>
+        $"on {FormatTime(bar.StartMs)} to {FormatTime(bar.EndMs)} ({FormatTime(bar.DurationMs)})";
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        base.OnMouseDown(e);
+        Focus();
+        var row = RowAt(e.Y);
+        if (row == null || e.X >= ViewRight)
+        {
+            return;
+        }
+        CurrentController = row.Controller;
+        if (e.Button != MouseButtons.Left || row.Kind != RowKind.Light || e.X < NameWidth)
+        {
+            return;
+        }
+        var light = LightOf(row);
+        var (bar, mode) = HitBar(light, e.X);
+        string before = project.ToJson();
+        if (bar != null)
+        {
+            (dragLo, dragHi) = Limits(light, bar);
+            dragGrabMs = XToMs(e.X) - bar.StartMs;
+            dragDurMs = bar.DurationMs;
+        }
+        else
+        {
+            int ms = SnapFloor(XToMs(e.X));
+            var space = FreeSpace(light, ms);
+            if (space == null)
+            {
+                selectedBar = null;
+                selectedLight = null;
+                Invalidate();
+                return;
+            }
+            var (lo, hi) = space.Value;
+            int start = Math.Max(lo, Math.Min(ms, hi - Project.StepMs));
+            bar = new Bar { StartMs = start, EndMs = Math.Min(start + Project.StepMs, hi) };
+            light.Bars.Add(bar);
+            light.SortBars();
+            (dragLo, dragHi) = (lo, hi);
+            dragAnchorMs = start;
+            mode = DragMode.Create;
+        }
+        drag = mode;
+        dragLight = light;
+        dragBar = bar;
+        dragBefore = before;
+        selectedLight = light;
+        selectedBar = bar;
+        Capture = true;
+        HoverText?.Invoke($"{project.Controllers[row.Controller].Name} / {light.Name}   {BarText(bar)}");
+        Invalidate();
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        if (drag != DragMode.None && (MouseButtons & MouseButtons.Left) == 0)
+        {
+            EndDrag(commit: true);   // the button came up somewhere we didn't see
+        }
+        if (drag != DragMode.None && dragBar != null)
+        {
+            DragTo(e.X);
+            return;
+        }
+        Hover(e.Location);
+    }
+
+    private void DragTo(int x)
+    {
+        var bar = dragBar!;
+        double ms = XToMs(x);
+        switch (drag)
+        {
+            case DragMode.Create:
+            {
+                int at = SnapFloor(ms);
+                bar.StartMs = Math.Max(dragLo, Math.Min(dragAnchorMs, at));
+                bar.EndMs = Math.Min(dragHi, Math.Max(dragAnchorMs, at) + Project.StepMs);
+                break;
+            }
+            case DragMode.Move:
+            {
+                int start = Math.Max(dragLo, Math.Min(SnapRound(ms - dragGrabMs), dragHi - dragDurMs));
+                bar.StartMs = start;
+                bar.EndMs = start + dragDurMs;
+                break;
+            }
+            case DragMode.ResizeStart:
+                bar.StartMs = Math.Max(dragLo, Math.Min(SnapRound(ms), bar.EndMs - Project.StepMs));
+                break;
+            case DragMode.ResizeEnd:
+                bar.EndMs = Math.Min(dragHi, Math.Max(SnapRound(ms), bar.StartMs + Project.StepMs));
+                break;
+        }
+        HoverText?.Invoke($"{dragLight?.Name}   {BarText(bar)}");
+        Invalidate();
+    }
+
+    private void Hover(Point p)
+    {
+        var row = RowAt(p.Y);
+        Cursor cursor = Cursors.Default;
+        string text = "";
+        if (row != null && p.X >= NameWidth && p.X < ViewRight)
+        {
+            int ms = Math.Max(0, SnapFloor(XToMs(p.X)));
+            text = FormatTime(ms);
+            if (row.Kind == RowKind.Light)
+            {
+                var light = LightOf(row);
+                var (bar, mode) = HitBar(light, p.X);
+                cursor = mode switch
+                {
+                    DragMode.ResizeStart or DragMode.ResizeEnd => Cursors.SizeWE,
+                    DragMode.Move => Cursors.SizeAll,
+                    _ => ms < project.LengthMs ? Cursors.Cross : Cursors.Default,
+                };
+                text = $"{project.Controllers[row.Controller].Name} / {light.Name}   {FormatTime(ms)}" +
+                       (bar != null ? $"   {BarText(bar)}" : "");
+            }
+        }
+        else if (row != null && row.Kind == RowKind.Light && p.X < NameWidth)
+        {
+            text = "Double-click to rename the light";
+        }
+        else if (row != null && row.Kind == RowKind.Group)
+        {
+            text = "Double-click to rename the controller";
+        }
+        Cursor = cursor;
+        HoverText?.Invoke(text);
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        base.OnMouseUp(e);
+        if (drag != DragMode.None)
+        {
+            EndDrag(commit: true);
+            return;
+        }
+        if (e.Button == MouseButtons.Right)
+        {
+            ShowMenu(e.Location);
+        }
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        if (drag == DragMode.None)
+        {
+            HoverText?.Invoke("");
+        }
+    }
+
+    protected override void OnMouseDoubleClick(MouseEventArgs e)
+    {
+        base.OnMouseDoubleClick(e);
+        var row = RowAt(e.Y);
+        if (e.Button != MouseButtons.Left || row == null || e.X >= ViewRight)
+        {
+            return;
+        }
+        if (row.Kind == RowKind.Group)
+        {
+            RenameControllerRequested?.Invoke(row.Controller);
+        }
+        else if (e.X < NameWidth)
+        {
+            RenameLight(row);
+        }
+    }
+
+    protected override void OnMouseWheel(MouseEventArgs e)
+    {
+        base.OnMouseWheel(e);
+        if ((ModifierKeys & Keys.Control) != 0)
+        {
+            ZoomAt(e.Delta > 0 ? 1.25 : 0.8, Math.Max(e.X, NameWidth));
+        }
+        else if ((ModifierKeys & Keys.Shift) != 0)
+        {
+            SetScrollX(ScrollX - e.Delta);
+        }
+        else
+        {
+            SetScrollY(ScrollY - (int)(e.Delta / 120.0 * 3 * S(RowHeightBase)));
+        }
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        if (e.KeyCode == Keys.Delete && drag == DragMode.None && selectedLight != null && selectedBar != null)
+        {
+            DeleteBar(selectedLight, selectedBar);
+            e.Handled = true;
+        }
+    }
+
+    private void ShowMenu(Point p)
+    {
+        var row = RowAt(p.Y);
+        if (row == null || p.X >= ViewRight)
+        {
+            return;
+        }
+        menu.Items.Clear();
+        if (row.Kind == RowKind.Group)
+        {
+            menu.Items.Add("Rename controller…", null, (_, _) => RenameControllerRequested?.Invoke(row.Controller));
+            menu.Items.Add("Remove controller", null, (_, _) => RemoveControllerRequested?.Invoke(row.Controller));
+        }
+        else
+        {
+            var light = LightOf(row);
+            if (p.X >= NameWidth)
+            {
+                var (bar, _) = HitBar(light, p.X);
+                if (bar != null)
+                {
+                    menu.Items.Add("Delete this on-time", null, (_, _) => DeleteBar(light, bar));
+                    menu.Items.Add(new ToolStripSeparator());
+                }
+            }
+            menu.Items.Add("Rename light…", null, (_, _) => RenameLight(row));
+            menu.Items.Add("On for the whole sequence", null, (_, _) => Change(() =>
+            {
+                light.Bars.Clear();
+                light.Bars.Add(new Bar { StartMs = 0, EndMs = project.LengthMs });
+            }));
+            var clear = menu.Items.Add("Clear this light", null, (_, _) => Change(() => light.Bars.Clear()));
+            clear.Enabled = light.Bars.Count > 0;
+        }
+        menu.Show(this, p);
+    }
+
+    // ------------------------------------------------------------------ drawing
+
+    private int LabelStepMs()
+    {
+        int[] candidates = { 100, 200, 500, 1000, 2000, 5000, 10000, 15000, 30000, 60000, 120000, 300000, 600000 };
+        foreach (int step in candidates)
+        {
+            if (step / (double)Project.StepMs * pxPerStep >= S(70))
+            {
+                return step;
+            }
+        }
+        return candidates[^1];
+    }
+
+    private static Color TextColorFor(Color c) => c.R * 0.299 + c.G * 0.587 + c.B * 0.114 > 150 ? Color.Black : Color.White;
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        int nameW = NameWidth, rulerH = RulerHeight, right = ViewRight, bottom = ViewBottom;
+        using var groupBrush = new SolidBrush(Color.FromArgb(224, 230, 242));
+        using var currentGroupBrush = new SolidBrush(Color.FromArgb(188, 204, 236));
+        using var altBrush = new SolidBrush(Color.FromArgb(246, 247, 250));
+        using var beyondBrush = new HatchBrush(HatchStyle.BackwardDiagonal, Color.FromArgb(212, 212, 212), Color.FromArgb(240, 240, 240));
+        using var minorPen = new Pen(Color.FromArgb(236, 236, 236));
+        using var majorPen = new Pen(Color.FromArgb(196, 196, 196));
+        using var rowPen = new Pen(Color.FromArgb(224, 224, 224));
+        using var boldFont = new Font(Font, FontStyle.Bold);
+        const TextFormatFlags LeftFlags = TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix;
+
+        g.Clear(BackColor);
+        int lengthX = MsToX(project.LengthMs);
+        int t0 = Math.Max(0, SnapFloor(XToMs(nameW)));
+        int t1 = Math.Min(project.LengthMs, (int)Math.Ceiling(XToMs(right)));
+        int gridStep = pxPerStep >= 5 ? Project.StepMs : pxPerStep * 10 >= 6 ? 1000 : 10000;
+
+        // ---- rows, grid and bars
+        g.SetClip(Rectangle.FromLTRB(nameW, rulerH, right, bottom));
+        foreach (var row in rows)
+        {
+            int y = RowY(row);
+            if (y + row.Height < rulerH || y > bottom)
+            {
+                continue;
+            }
+            var rect = new Rectangle(nameW, y, right - nameW, row.Height);
+            if (row.Kind == RowKind.Group)
+            {
+                g.FillRectangle(row.Controller == currentController ? currentGroupBrush : groupBrush, rect);
+            }
+            else if (row.Light % 2 == 1)
+            {
+                g.FillRectangle(altBrush, rect);
+            }
+        }
+        if (lengthX < right)
+        {
+            g.FillRectangle(beyondBrush, Rectangle.FromLTRB(Math.Max(lengthX, nameW), rulerH, right, bottom));
+        }
+        for (int t = t0 - t0 % gridStep; t <= t1; t += gridStep)
+        {
+            int x = MsToX(t);
+            g.DrawLine(t % 1000 == 0 ? majorPen : minorPen, x, rulerH, x, bottom);
+        }
+        foreach (var row in rows)
+        {
+            int y = RowY(row);
+            if (row.Kind != RowKind.Light || y + row.Height < rulerH || y > bottom)
+            {
+                continue;
+            }
+            g.DrawLine(rowPen, nameW, y + row.Height - 1, right, y + row.Height - 1);
+            Color color = Palette[row.Light % Palette.Length];
+            using var fill = new SolidBrush(color);
+            using var edgePen = new Pen(ControlPaint.Dark(color));
+            using var selectedPen = new Pen(Color.Black, S(2));
+            foreach (var bar in LightOf(row).Bars)
+            {
+                int x1 = MsToX(bar.StartMs), x2 = MsToX(bar.EndMs);
+                if (x2 < nameW || x1 > right)
+                {
+                    continue;
+                }
+                var rect = new Rectangle(x1, y + S(3), Math.Max(2, x2 - x1), row.Height - S(6));
+                g.FillRectangle(fill, rect);
+                g.DrawRectangle(ReferenceEquals(bar, selectedBar) ? selectedPen : edgePen, rect.X, rect.Y, rect.Width - 1, rect.Height - 1);
+                string label = FormatTime(bar.DurationMs);
+                if (TextRenderer.MeasureText(g, label, Font).Width + S(6) <= rect.Width)
+                {
+                    TextRenderer.DrawText(g, label, Font, rect, TextColorFor(color),
+                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+                }
+            }
+        }
+        if (playheadMs is int playX)
+        {
+            using var playPen = new Pen(Color.Red, S(2));
+            int x = MsToX(playX);
+            g.DrawLine(playPen, x, rulerH, x, bottom);
+        }
+        g.ResetClip();
+
+        // ---- names (fixed on the left)
+        g.SetClip(Rectangle.FromLTRB(0, rulerH, nameW, bottom));
+        foreach (var row in rows)
+        {
+            int y = RowY(row);
+            if (y + row.Height < rulerH || y > bottom)
+            {
+                continue;
+            }
+            var rect = new Rectangle(0, y, nameW, row.Height);
+            if (row.Kind == RowKind.Group)
+            {
+                g.FillRectangle(row.Controller == currentController ? currentGroupBrush : groupBrush, rect);
+                TextRenderer.DrawText(g, project.Controllers[row.Controller].Name, boldFont,
+                    new Rectangle(S(6), y, nameW - S(10), row.Height), Color.Black, LeftFlags);
+            }
+            else
+            {
+                var light = LightOf(row);
+                Color color = Palette[row.Light % Palette.Length];
+                bool lit = playheadMs is int ph && light.IsOnAt(ph);
+                using var fill = new SolidBrush(color);
+                if (lit)
+                {
+                    g.FillRectangle(fill, rect);
+                }
+                else if (row.Light % 2 == 1)
+                {
+                    g.FillRectangle(altBrush, rect);
+                }
+                g.FillRectangle(fill, S(6), y + S(6), S(10), row.Height - S(12));
+                g.DrawRectangle(lit ? Pens.Black : Pens.Gray, S(6), y + S(6), S(10), row.Height - S(12));
+                TextRenderer.DrawText(g, $"{row.Light + 1}.  {light.Name}", Font,
+                    new Rectangle(S(22), y, nameW - S(26), row.Height), lit ? TextColorFor(color) : Color.Black, LeftFlags);
+                g.DrawLine(rowPen, 0, y + row.Height - 1, nameW, y + row.Height - 1);
+            }
+        }
+        g.ResetClip();
+        g.DrawLine(Pens.Gray, nameW - 1, rulerH, nameW - 1, bottom);
+
+        // ---- time ruler (fixed at the top)
+        g.FillRectangle(SystemBrushes.Control, 0, 0, right, rulerH);
+        TextRenderer.DrawText(g, $"Sequence {FormatTime(project.LengthMs)}", Font,
+            new Rectangle(S(6), 0, nameW - S(10), rulerH), Color.Black, LeftFlags);
+        g.SetClip(Rectangle.FromLTRB(nameW, 0, right, rulerH));
+        for (int t = t0 - t0 % gridStep; t <= t1; t += gridStep)
+        {
+            int x = MsToX(t);
+            g.DrawLine(Pens.DarkGray, x, rulerH - S(4), x, rulerH);
+        }
+        int labelStep = LabelStepMs();
+        for (int t = t0 - t0 % labelStep; t <= project.LengthMs && MsToX(t) <= right; t += labelStep)
+        {
+            int x = MsToX(t);
+            g.DrawLine(Pens.Gray, x, rulerH - S(10), x, rulerH);
+            TextRenderer.DrawText(g, FormatTime(t), Font, new Point(x + S(2), S(2)), Color.Black, TextFormatFlags.NoPrefix);
+        }
+        if (playheadMs is int playR)
+        {
+            using var playPen = new Pen(Color.Red, S(2));
+            int x = MsToX(playR);
+            g.DrawLine(playPen, x, 0, x, rulerH);
+        }
+        g.ResetClip();
+        g.DrawLine(Pens.Gray, 0, rulerH - 1, right, rulerH - 1);
+        g.FillRectangle(SystemBrushes.Control, right, bottom, ClientSize.Width - right, ClientSize.Height - bottom);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            menu.Dispose();
+        }
+        base.Dispose(disposing);
+    }
+}

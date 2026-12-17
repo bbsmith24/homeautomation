@@ -1,0 +1,166 @@
+{
+  "Version": 1,
+  "LengthMs": 120000,
+  "Controllers": [
+    {
+      "Name": "Controller 1",
+      "Lights": [
+        {
+          "Name": "Wreath",
+          "Bars": [
+            {
+              "StartMs": 0,
+              "EndMs": 100
+            },
+            {
+              "StartMs": 200,
+              "EndMs": 400
+            },
+            {
+              "StartMs": 600,
+              "EndMs": 700
+            },
+            {
+              "StartMs": 800,
+              "EndMs": 1100
+            },
+            {
+              "StartMs": 1400,
+              "EndMs": 2000
+            }
+          ]
+        },
+        {
+          "Name": "Wreath to Porch tree",
+          "Bars": [
+            {
+              "StartMs": 2000,
+              "EndMs": 3000
+            }
+          ]
+        },
+        {
+          "Name": "Porch tree",
+          "Bars": [
+            {
+              "StartMs": 3000,
+              "EndMs": 120000
+            }
+          ]
+        },
+        {
+          "Name": "Porch tree to Pine",
+          "Bars": [
+            {
+              "StartMs": 16100,
+              "EndMs": 17000
+            }
+          ]
+        },
+        {
+          "Name": "Pine",
+          "Bars": [
+            {
+              "StartMs": 17100,
+              "EndMs": 120000
+            }
+          ]
+        },
+        {
+          "Name": "Pine to Flag",
+          "Bars": [
+            {
+              "StartMs": 19100,
+              "EndMs": 20100
+            }
+          ]
+        },
+        {
+          "Name": "Flag Red",
+          "Bars": [
+            {
+              "StartMs": 20300,
+              "EndMs": 120000
+            }
+          ]
+        },
+        {
+          "Name": "Flag White",
+          "Bars": [
+            {
+              "StartMs": 25300,
+              "EndMs": 120000
+            }
+          ]
+        },
+        {
+          "Name": "Flag Blue",
+          "Bars": [
+            {
+              "StartMs": 32500,
+              "EndMs": 120000
+            }
+          ]
+        },
+        {
+          "Name": "Flag to Norway",
+          "Bars": [
+            {
+              "StartMs": 32600,
+              "EndMs": 33700
+            }
+          ]
+        },
+        {
+          "Name": "Norway",
+          "Bars": [
+            {
+              "StartMs": 33500,
+              "EndMs": 120000
+            }
+          ]
+        },
+        {
+          "Name": "Norway to Maple",
+          "Bars": [
+            {
+              "StartMs": 43900,
+              "EndMs": 45000
+            }
+          ]
+        },
+        {
+          "Name": "Maple",
+          "Bars": [
+            {
+              "StartMs": 45000,
+              "EndMs": 120000
+            }
+          ]
+        },
+        {
+          "Name": "Maple to Driveway tree",
+          "Bars": [
+            {
+              "StartMs": 51000,
+              "EndMs": 51900
+            }
+          ]
+        },
+        {
+          "Name": "Driveway tree",
+          "Bars": [
+            {
+              "StartMs": 52300,
+              "EndMs": 120000
+            }
+          ]
+        },
+        {
+          "Name": "Light 16",
+          "Bars": []
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,6 @@
+# Visual Studio / .NET build output and per-user files
+.vs/
+bin/
+obj/
+*.user
+*.suo
