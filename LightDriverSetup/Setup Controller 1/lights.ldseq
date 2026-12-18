@@ -1,32 +1,52 @@
 {
   "Version": 1,
-  "LengthMs": 120000,
+  "LengthMs": 60000,
   "Controllers": [
     {
       "Name": "Controller 1",
       "Lights": [
         {
+          "Name": "Lights 01",
+          "Bars": []
+        },
+        {
           "Name": "Wreath",
           "Bars": [
             {
-              "StartMs": 0,
-              "EndMs": 100
-            },
-            {
-              "StartMs": 200,
-              "EndMs": 400
-            },
-            {
-              "StartMs": 600,
-              "EndMs": 700
-            },
-            {
-              "StartMs": 800,
+              "StartMs": 1000,
               "EndMs": 1100
             },
             {
-              "StartMs": 1400,
-              "EndMs": 2000
+              "StartMs": 1500,
+              "EndMs": 1700
+            },
+            {
+              "StartMs": 1800,
+              "EndMs": 1900
+            },
+            {
+              "StartMs": 2000,
+              "EndMs": 2400
+            },
+            {
+              "StartMs": 2700,
+              "EndMs": 2800
+            },
+            {
+              "StartMs": 2900,
+              "EndMs": 3100
+            },
+            {
+              "StartMs": 3200,
+              "EndMs": 3300
+            },
+            {
+              "StartMs": 3500,
+              "EndMs": 4200
+            },
+            {
+              "StartMs": 4800,
+              "EndMs": 60000
             }
           ]
         },
@@ -34,8 +54,8 @@
           "Name": "Wreath to Porch tree",
           "Bars": [
             {
-              "StartMs": 2000,
-              "EndMs": 3000
+              "StartMs": 5600,
+              "EndMs": 6100
             }
           ]
         },
@@ -43,8 +63,8 @@
           "Name": "Porch tree",
           "Bars": [
             {
-              "StartMs": 3000,
-              "EndMs": 120000
+              "StartMs": 6000,
+              "EndMs": 60000
             }
           ]
         },
@@ -52,8 +72,8 @@
           "Name": "Porch tree to Pine",
           "Bars": [
             {
-              "StartMs": 16100,
-              "EndMs": 17000
+              "StartMs": 12400,
+              "EndMs": 12900
             }
           ]
         },
@@ -61,8 +81,8 @@
           "Name": "Pine",
           "Bars": [
             {
-              "StartMs": 17100,
-              "EndMs": 120000
+              "StartMs": 12800,
+              "EndMs": 60000
             }
           ]
         },
@@ -70,8 +90,8 @@
           "Name": "Pine to Flag",
           "Bars": [
             {
-              "StartMs": 19100,
-              "EndMs": 20100
+              "StartMs": 23600,
+              "EndMs": 24100
             }
           ]
         },
@@ -79,8 +99,8 @@
           "Name": "Flag Red",
           "Bars": [
             {
-              "StartMs": 20300,
-              "EndMs": 120000
+              "StartMs": 24000,
+              "EndMs": 60000
             }
           ]
         },
@@ -88,8 +108,8 @@
           "Name": "Flag White",
           "Bars": [
             {
-              "StartMs": 25300,
-              "EndMs": 120000
+              "StartMs": 27100,
+              "EndMs": 60000
             }
           ]
         },
@@ -97,8 +117,8 @@
           "Name": "Flag Blue",
           "Bars": [
             {
-              "StartMs": 32500,
-              "EndMs": 120000
+              "StartMs": 30100,
+              "EndMs": 60000
             }
           ]
         },
@@ -106,8 +126,8 @@
           "Name": "Flag to Norway",
           "Bars": [
             {
-              "StartMs": 32600,
-              "EndMs": 33700
+              "StartMs": 38100,
+              "EndMs": 38600
             }
           ]
         },
@@ -115,8 +135,8 @@
           "Name": "Norway",
           "Bars": [
             {
-              "StartMs": 33500,
-              "EndMs": 120000
+              "StartMs": 38500,
+              "EndMs": 60000
             }
           ]
         },
@@ -124,8 +144,8 @@
           "Name": "Norway to Maple",
           "Bars": [
             {
-              "StartMs": 43900,
-              "EndMs": 45000
+              "StartMs": 45600,
+              "EndMs": 46100
             }
           ]
         },
@@ -133,8 +153,8 @@
           "Name": "Maple",
           "Bars": [
             {
-              "StartMs": 45000,
-              "EndMs": 120000
+              "StartMs": 46000,
+              "EndMs": 60000
             }
           ]
         },
@@ -142,23 +162,19 @@
           "Name": "Maple to Driveway tree",
           "Bars": [
             {
-              "StartMs": 51000,
-              "EndMs": 51900
+              "StartMs": 52000,
+              "EndMs": 52500
             }
           ]
         },
         {
-          "Name": "Driveway tree",
+          "Name": "Driveway Tree",
           "Bars": [
             {
-              "StartMs": 52300,
-              "EndMs": 120000
+              "StartMs": 52400,
+              "EndMs": 60000
             }
           ]
-        },
-        {
-          "Name": "Light 16",
-          "Bars": []
         }
       ]
     }
