@@ -13,7 +13,7 @@
 #include <sys/time.h>
 
 // firmware version shown on the display at startup - bump when releasing
-#define FW_VERSION "1.2.0"
+#define FW_VERSION "1.4.0"
 #define DEVICE_NAME "LightDriverCode"
 
 // ----- clock and display schedule -----
@@ -34,8 +34,23 @@ volatile bool statusDirty = true;       // web handler changed clock/schedule - 
 // lined up with the clock (5 / 15 = :00-:05, :15-:20, :30-:35, :45-:50); all lights on otherwise
 #define PATTERN_RUN_MIN 5
 #define PATTERN_CYCLE_MIN 15
-enum LightsMode { LIGHTS_OFF, LIGHTS_PATTERN, LIGHTS_ALL_ON };
-LightsMode lightsMode = LIGHTS_PATTERN; // what loop() is doing now - set by CheckSchedule()
+// LIGHTS_MANUAL - a light's button on the setup page was pressed: the lights hold what the buttons
+// set (starting from what was on at the time) and the schedule waits until "Resume schedule" or
+// "Play pattern now" is pressed
+enum LightsMode { LIGHTS_OFF, LIGHTS_PATTERN, LIGHTS_ALL_ON, LIGHTS_MANUAL };
+volatile LightsMode lightsMode = LIGHTS_PATTERN; // what loop() is doing now - set by CheckSchedule()
+// "Play pattern now" on the setup page: the web handler sets playNowRequested, loop() plays the
+// pattern through once from step 0 (even outside the display window) then goes back to whatever
+// the schedule says (all on / off / pattern)
+volatile bool playNowRequested = false;
+volatile bool playNowActive = false;
+// per-light buttons: the web handler XORs the pressed lights into pendingToggles (bit 15 = port 1)
+// or sets resumeRequested; loop() applies them (TakeManualRequests())
+volatile uint16_t pendingToggles = 0;
+volatile bool resumeRequested = false;
+portMUX_TYPE toggleMux = portMUX_INITIALIZER_UNLOCKED;
+uint16_t manualBits = 0;                // lights held in LIGHTS_MANUAL - only loop() touches it
+volatile uint16_t outputBits = 0;       // lights on right now (bit 15 = port 1) - for the setup page
 bool otaRunning = false;                // don't overwrite the OTA message on the OLED
 
 // ----- OTA access point -----
@@ -116,6 +131,9 @@ std::vector<PatternStep> *pendingPattern = nullptr;   // new steps from an uploa
 portMUX_TYPE patternMux = portMUX_INITIALIZER_UNLOCKED;
 volatile size_t patternStepCount = 0;    // for the setup page (runs in the web server's task)
 volatile bool patternFromFile = false;   // false = built-in pattern1[]
+// light names for the setup page's buttons, from the pattern file's "# port N = name" lines
+// (LightDriverSetup writes them). Set at startup and by the upload handler, only read by web pages
+String portNames[16];
 
 // ----- SX1509 I/O expander - one board, its address is found at startup (FindSX1509()) -----
 #define DEFINED_OUTPUTS 16

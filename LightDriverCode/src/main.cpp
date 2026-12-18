@@ -58,6 +58,13 @@ const char *LightsModeName(LightsMode mode);
 void EnterLightsMode(LightsMode mode);
 void CheckSchedule();
 void ShowScheduleStatus();
+void StartPlayNow();
+void EndPlayNow();
+void TakeManualRequests();
+String BitsString(uint16_t bits);
+void ParsePortNames(const String &text, String *names);
+String HtmlEscape(const String &text);
+String LightButtonsHtml();
 
 // pattern playback state
 size_t patternStep = 0;               // step currently shown
@@ -68,17 +75,22 @@ unsigned long stepStartMillis = 0;    // when it was shown
 //
 void ShowStep(size_t stepIdx)
 {
-  uint16_t bits = pattern[stepIdx].bits;
+  String bitStr = BitsString(pattern[stepIdx].bits);
+  #ifdef DEBUG_VERBOSE
+    Serial.printf("[Pattern] step %u: %s (%u ms)\n", (unsigned)stepIdx, bitStr.c_str(), (unsigned)pattern[stepIdx].durationMs);
+  #endif
+  UpdateLights(bitStr);
+}
+// 16 lights as '0'/'1' characters - first character = bit 15 = port 1
+String BitsString(uint16_t bits)
+{
   char bitStr[DEFINED_OUTPUTS + 1];
   for(int idx = 0; idx < DEFINED_OUTPUTS; idx++)
   {
     bitStr[idx] = (bits & (1u << (15 - idx))) ? '1' : '0';
   }
   bitStr[DEFINED_OUTPUTS] = '\0';
-  #ifdef DEBUG_VERBOSE
-    Serial.printf("[Pattern] step %u: %s (%u ms)\n", (unsigned)stepIdx, bitStr, (unsigned)pattern[stepIdx].durationMs);
-  #endif
-  UpdateLights(String(bitStr));
+  return String(bitStr);
 }
 //
 // non-blocking pattern player - called every pass of loop(). Moves to the next step once the
@@ -94,6 +106,11 @@ void PlayPattern()
   }
   stepStartMillis += pattern[patternStep].durationMs;
   patternStep = (patternStep + 1) % pattern.size();
+  if((patternStep == 0) && playNowActive)
+  {
+    EndPlayNow();   // played through once - back to the schedule
+    return;
+  }
   // way behind (e.g. a long stall) - restart the timing rather than racing through steps to catch up
   if(millis() - stepStartMillis >= pattern[patternStep].durationMs)
   {
@@ -110,17 +127,20 @@ void PlayPattern()
 //
 void UpdateLights(String payloadStr)
 {
-  if(!sx1509Ok)
-  {
-    return;   // no SX1509 found at startup - see the display
-  }
   uint16_t portData = 0xFFFF;   // all off
+  uint16_t bits = 0;
   for(int idx = 0; idx < DEFINED_OUTPUTS; idx++)
   {
     if(payloadStr.charAt(idx) == '1')
     {
       portData &= ~(1u << SX1509_LED_PIN[idx]);
+      bits |= (1u << (15 - idx));
     }
+  }
+  outputBits = bits;   // what should be on - the setup page's buttons show it
+  if(!sx1509Ok)
+  {
+    return;   // no SX1509 found at startup - see the display
   }
   byte err = WriteSX1509Data(portData);
   #ifdef DEBUG_VERBOSE
@@ -269,6 +289,11 @@ void setup()
 void loop()
 {
   TakePendingPattern();
+  if(playNowRequested)
+  {
+    StartPlayNow();
+  }
+  TakeManualRequests();
   CheckSchedule();
   if(lightsMode == LIGHTS_PATTERN)
   {
@@ -370,6 +395,55 @@ bool ParsePattern(const String &text, std::vector<PatternStep> &steps, String &e
   }
   return true;
 }
+// light names from a pattern file's "# port N = name" comment lines (as LightDriverSetup writes
+// them) - names the file doesn't give are left empty, the buttons then say "Port N"
+void ParsePortNames(const String &text, String *names)
+{
+  for(int idx = 0; idx < DEFINED_OUTPUTS; idx++)
+  {
+    names[idx] = "";
+  }
+  int pos = 0;
+  int textLen = text.length();
+  while(pos < textLen)
+  {
+    int eol = text.indexOf('\n', pos);
+    if(eol < 0)
+    {
+      eol = textLen;
+    }
+    String line = text.substring(pos, eol);
+    pos = eol + 1;
+    line.trim();
+    if(!line.startsWith("#"))
+    {
+      continue;
+    }
+    line.remove(0, 1);
+    line.trim();
+    String lower = line;
+    lower.toLowerCase();
+    if(!lower.startsWith("port"))
+    {
+      continue;
+    }
+    int eq = line.indexOf('=');
+    if(eq < 0)
+    {
+      continue;
+    }
+    String numStr = line.substring(4, eq);
+    numStr.trim();
+    int port = numStr.toInt();
+    if((port < 1) || (port > DEFINED_OUTPUTS) || (String(port) != numStr))
+    {
+      continue;
+    }
+    String name = line.substring(eq + 1);
+    name.trim();
+    names[port - 1] = name.substring(0, 40);
+  }
+}
 // the pattern used with no (good) pattern file: the built-in pattern1[] (DeviceSpecific.h)
 void UseBuiltInPattern()
 {
@@ -410,6 +484,7 @@ void LoadPattern()
   pattern.swap(steps);
   patternStepCount = pattern.size();
   patternFromFile = true;
+  ParsePortNames(text, portNames);
   #ifdef DEBUG_VERBOSE
     Serial.printf("[Pattern] %u steps from %s\n", (unsigned)pattern.size(), PATTERN_FILE);
   #endif
@@ -567,6 +642,7 @@ const char *LightsModeName(LightsMode mode)
   {
     case LIGHTS_OFF:     return "off";
     case LIGHTS_PATTERN: return "pattern";
+    case LIGHTS_MANUAL:  return "manual";
     default:             return "all on";
   }
 }
@@ -581,6 +657,10 @@ void EnterLightsMode(LightsMode mode)
     patternStep = 0;
     stepStartMillis = millis();
     ShowStep(patternStep);
+  }
+  else if(mode == LIGHTS_MANUAL)
+  {
+    UpdateLights(BitsString(manualBits));
   }
   else
   {
@@ -600,7 +680,9 @@ void CheckSchedule()
   }
   lastCheckMillis = millis();
   LightsMode mode = LightsModeNow();
-  if(mode != lightsMode)
+  // a "play now" run finishes its pass first - EndPlayNow() then switches to the schedule's mode.
+  // Manual (light buttons) holds until "Resume schedule" or "Play pattern now"
+  if(!playNowActive && (lightsMode != LIGHTS_MANUAL) && (mode != lightsMode))
   {
     lightsMode = mode;
     EnterLightsMode(mode);
@@ -615,7 +697,72 @@ void CheckSchedule()
     ShowScheduleStatus();
   }
 }
-// OLED line 1: "HH:MM PAT 17:00-23:00" (PAT / ALL on / OFF) once the clock is set, the setup
+// "Play pattern now" (loop(), after the web handler asked): play the pattern once from step 0,
+// whatever the schedule says. Pressed again while playing - start over from step 0
+void StartPlayNow()
+{
+  playNowRequested = false;
+  playNowActive = true;
+  lightsMode = LIGHTS_PATTERN;
+  #ifdef DEBUG_VERBOSE
+    Serial.println("[Schedule] play pattern now");
+  #endif
+  EnterLightsMode(LIGHTS_PATTERN);
+  statusDirty = true;
+}
+// the "play now" pass is done - back to what the schedule says for this time
+void EndPlayNow()
+{
+  playNowActive = false;
+  LightsMode mode = LightsModeNow();
+  lightsMode = mode;
+  #ifdef DEBUG_VERBOSE
+    Serial.println("[Schedule] play now finished");
+  #endif
+  EnterLightsMode(mode);
+  statusDirty = true;
+}
+// light buttons (loop(), after the web handler asked): the first press switches to manual,
+// starting from the lights that were on; "Resume schedule" goes back to the schedule's mode
+void TakeManualRequests()
+{
+  if((pendingToggles == 0) && !resumeRequested)
+  {
+    return;
+  }
+  portENTER_CRITICAL(&toggleMux);
+  uint16_t toggles = pendingToggles;
+  bool resume = resumeRequested;
+  pendingToggles = 0;
+  resumeRequested = false;
+  portEXIT_CRITICAL(&toggleMux);
+  if(resume)
+  {
+    if(lightsMode == LIGHTS_MANUAL)
+    {
+      lightsMode = LightsModeNow();
+      #ifdef DEBUG_VERBOSE
+        Serial.println("[Manual] resume schedule");
+      #endif
+      EnterLightsMode(lightsMode);
+      statusDirty = true;
+    }
+    return;
+  }
+  if(lightsMode != LIGHTS_MANUAL)
+  {
+    manualBits = outputBits;
+    playNowActive = false;
+    lightsMode = LIGHTS_MANUAL;
+    statusDirty = true;
+  }
+  manualBits ^= toggles;
+  #ifdef DEBUG_VERBOSE
+    Serial.printf("[Manual] lights %s\n", BitsString(manualBits).c_str());
+  #endif
+  EnterLightsMode(LIGHTS_MANUAL);
+}
+// OLED line 1: "HH:MM PAT 17:00-23:00" (PAT / ALL on / OFF, NOW = play now, MAN = manual) once the clock is set, the setup
 // address until then
 void ShowScheduleStatus()
 {
@@ -628,7 +775,8 @@ void ShowScheduleStatus()
     time_t now = time(nullptr);
     struct tm tmNow;
     localtime_r(&now, &tmNow);
-    const char *modeStr = (lightsMode == LIGHTS_PATTERN) ? "PAT" : ((lightsMode == LIGHTS_ALL_ON) ? "ALL" : "OFF");
+    const char *modeStr = playNowActive ? "NOW" : (lightsMode == LIGHTS_MANUAL) ? "MAN" :
+      ((lightsMode == LIGHTS_PATTERN) ? "PAT" : ((lightsMode == LIGHTS_ALL_ON) ? "ALL" : "OFF"));
     if(displayStartMin == displayEndMin)
     {
       sprintf(tmpStr, "%02d:%02d %s all day", tmNow.tm_hour, tmNow.tm_min, modeStr);
@@ -688,11 +836,22 @@ label{display:block;margin:1em 0 .3em;font-weight:bold}
 input,button{font-size:1.2em}
 .t{font-size:1.2em;font-weight:bold}
 .note{color:#555;font-size:.9em}
+.lights{display:grid;grid-template-columns:repeat(auto-fill,minmax(8em,1fr));gap:.4em}
+.lights button{font-size:1em;padding:.6em .3em;border:2px solid #888;border-radius:.4em;background:#eee;color:#333}
+.lights button.on{background:#fd4;border-color:#a80;color:#000;font-weight:bold}
 </style></head><body>
 <h2>{{NAME}} {{VERSION}}</h2>
 <p>Current time: <span class="t" id="browser"></span></p>
 <p>Controller clock: <span class="t" id="esp">{{ESPTIME}}</span></p>
 <p>Lights: <b id="state">{{STATE}}</b></p>
+<p><button type="button" id="playnow">Play pattern now</button></p>
+<p class="note">Plays the pattern through once from the start, then goes back to what the
+schedule says (all on, off, or the pattern).</p>
+<h3>Lights</h3>
+<div class="lights" id="lights">{{BUTTONS}}</div>
+<p><button type="button" id="resume">Resume schedule</button></p>
+<p class="note">Tap a light to turn it on or off. The lights then stay as you set them, and the
+schedule waits, until you press Resume schedule or Play pattern now.</p>
 <form method="post" action="/save" onsubmit="fillTime()">
 <label for="start">Display start time</label>
 <input type="time" id="start" name="start" value="{{START}}" required>
@@ -730,11 +889,32 @@ fetch('/settime',{method:'POST',body:new URLSearchParams({epoch:$('epoch').value
 // controller clock and lights status, once a second - the next request waits for the last one
 function poll(){
  fetch('/status').then(function(r){return r.json();})
-  .then(function(s){$('esp').textContent=s.time;$('state').textContent=s.state;})
+  .then(function(s){$('esp').textContent=s.time;$('state').textContent=s.state;showBits(s.bits);})
   .catch(function(){$('state').textContent='controller not responding';})
   .then(function(){setTimeout(poll,1000);});
 }
 setTimeout(poll,1000);
+// light buttons - lit when that light is on ("bits": first character = port 1)
+function showBits(bits){
+ var b=document.querySelectorAll('#lights button');
+ for(var i=0;i<b.length;i++){b[i].classList.toggle('on',bits.charAt(i)=='1');}
+}
+function lightsPost(url,body){
+ fetch(url,{method:'POST',body:body}).then(function(r){return r.json();})
+  .then(function(s){$('state').textContent=s.state;showBits(s.bits);})
+  .catch(function(){$('state').textContent='controller not responding';});
+}
+showBits('{{BITS}}');
+document.querySelectorAll('#lights button').forEach(function(b){
+ b.addEventListener('click',function(){lightsPost('/toggle',new URLSearchParams({port:b.dataset.port}));});
+});
+$('resume').addEventListener('click',function(){lightsPost('/resume');});
+// play the pattern once now - the status line shows it playing
+$('playnow').addEventListener('click',function(){
+ fetch('/playnow',{method:'POST'}).then(function(r){return r.text();})
+  .then(function(t){$('state').textContent=t;})
+  .catch(function(){$('state').textContent='controller not responding';});
+});
 // pattern upload - stays on this page and shows the controller's answer
 $('upform').addEventListener('submit',function(e){
  e.preventDefault();
@@ -752,6 +932,14 @@ $('upform').addEventListener('submit',function(e){
 // lights status for the setup page - from lightsMode, what loop() is actually doing
 String LightsStateString()
 {
+  if(playNowActive || playNowRequested)
+  {
+    return "playing the pattern once now, then back to the schedule";
+  }
+  if(lightsMode == LIGHTS_MANUAL)
+  {
+    return "manual (light buttons) - press Resume schedule to go back";
+  }
   if(lightsMode == LIGHTS_OFF)
   {
     return "off (outside display window)";
@@ -786,7 +974,43 @@ void SendSetupPage(AsyncWebServerRequest *request)
   page.replace("{{RUN}}", String(PATTERN_RUN_MIN));
   page.replace("{{CYCLE}}", String(PATTERN_CYCLE_MIN));
   page.replace("{{PATTERN}}", PatternInfoString());
+  page.replace("{{BUTTONS}}", LightButtonsHtml());
+  page.replace("{{BITS}}", BitsString(outputBits));
   request->send(200, "text/html", page);
+}
+// one button per light, labelled from the pattern file's port names
+String LightButtonsHtml()
+{
+  String html;
+  for(int idx = 0; idx < DEFINED_OUTPUTS; idx++)
+  {
+    String label = portNames[idx].length() ? HtmlEscape(portNames[idx]) : ("Port " + String(idx + 1));
+    html += "<button type=\"button\" data-port=\"" + String(idx + 1) + "\" title=\"Port " + String(idx + 1) + "\">" + label + "</button>";
+  }
+  return html;
+}
+String HtmlEscape(const String &text)
+{
+  String out;
+  for(unsigned int idx = 0; idx < text.length(); idx++)
+  {
+    char ch = text.charAt(idx);
+    switch(ch)
+    {
+      case '&': out += "&amp;"; break;
+      case '<': out += "&lt;"; break;
+      case '>': out += "&gt;"; break;
+      case '"': out += "&quot;"; break;
+      default:  out += ch; break;
+    }
+  }
+  return out;
+}
+// clock, lights status and which lights are on, for the setup page. All fixed text and digits -
+// nothing that needs JSON escaping
+String StatusJson(uint16_t bits, const String &state)
+{
+  return "{\"time\":\"" + ClockString() + "\",\"state\":\"" + state + "\",\"bits\":\"" + BitsString(bits) + "\"}";
 }
 //
 // / and /setup - setup page, /status - controller clock and lights status (JSON, polled by the
@@ -799,9 +1023,39 @@ void Setup_WebPages()
   server.on("/setup", HTTP_GET, SendSetupPage);
   server.on("/status", HTTP_GET, [](AsyncWebServerRequest *request)
   {
-    // both strings are fixed text/digits - nothing that needs JSON escaping
-    String json = "{\"time\":\"" + ClockString() + "\",\"state\":\"" + LightsStateString() + "\"}";
-    request->send(200, "application/json", json);
+    request->send(200, "application/json", StatusJson(outputBits, LightsStateString()));
+  });
+  // light button (POST port=1..16): toggle that light - loop() switches to manual and applies it
+  // (TakeManualRequests()). The answer shows the lights as they will be once loop() has
+  server.on("/toggle", HTTP_POST, [](AsyncWebServerRequest *request)
+  {
+    int port = request->hasParam("port", true) ? request->getParam("port", true)->value().toInt() : 0;
+    if((port < 1) || (port > DEFINED_OUTPUTS))
+    {
+      request->send(400, "text/plain", "port must be 1 to 16");
+      return;
+    }
+    portENTER_CRITICAL(&toggleMux);
+    pendingToggles ^= (uint16_t)(1u << (16 - port));
+    resumeRequested = false;
+    uint16_t willBe = outputBits ^ pendingToggles;
+    portEXIT_CRITICAL(&toggleMux);
+    request->send(200, "application/json", StatusJson(willBe, "manual (light buttons) - press Resume schedule to go back"));
+  });
+  // "Resume schedule": leave manual, back to what the schedule says
+  server.on("/resume", HTTP_POST, [](AsyncWebServerRequest *request)
+  {
+    portENTER_CRITICAL(&toggleMux);
+    pendingToggles = 0;
+    resumeRequested = true;
+    portEXIT_CRITICAL(&toggleMux);
+    request->send(200, "application/json", StatusJson(outputBits, "going back to the schedule"));
+  });
+  // play the pattern once now, then back to the schedule - loop() does it (StartPlayNow())
+  server.on("/playnow", HTTP_POST, [](AsyncWebServerRequest *request)
+  {
+    playNowRequested = true;
+    request->send(200, "text/plain", "playing the pattern once now, then back to the schedule");
   });
   server.on("/settime", HTTP_POST, [](AsyncWebServerRequest *request)
   {
@@ -860,6 +1114,7 @@ void Setup_WebPages()
       file.close();
     }
     bool saved = (written == patternUpload.length());
+    ParsePortNames(patternUpload, portNames);
     patternUpload = String();
     // play it either way - if it couldn't be saved it's lost at the next restart
     patternStepCount = steps->size();
