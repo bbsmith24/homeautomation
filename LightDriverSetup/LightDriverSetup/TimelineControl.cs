@@ -4,8 +4,9 @@ using System.Drawing.Drawing2D;
 namespace LightDriverSetup;
 
 // The sequence editor: one row per light, grouped under its controller, time across in 100 ms
-// steps. Drag along an empty part of a row to add an on-time, drag a bar to move it, drag either
-// end to change its length. Double-click a name to rename it; right-click for more.
+// steps. Drag along an empty part of a row to add an on-time, drag a bar to move it (up or down
+// onto another light too, on any controller), drag either end to change its length. Double-click
+// a name to rename it; right-click for more.
 internal sealed class TimelineControl : Control
 {
     // sizes at 96 dpi
@@ -35,6 +36,9 @@ internal sealed class TimelineControl : Control
     private readonly HScrollBar hScroll = new() { Dock = DockStyle.Bottom };
     private readonly VScrollBar vScroll = new() { Dock = DockStyle.Right };
     private readonly ContextMenuStrip menu = new();
+    // scrolls while a drag is held past an edge of the rows
+    private readonly System.Windows.Forms.Timer autoScroll = new() { Interval = 30 };
+    private Point dragMouse;
     private readonly List<Row> rows = new();
     private Project project = Project.CreateDefault();
     private double pxPerStep = 10;
@@ -44,6 +48,7 @@ internal sealed class TimelineControl : Control
 
     private DragMode drag = DragMode.None;
     private Light? dragLight;
+    private int dragController;
     private Bar? dragBar;
     private int dragAnchorMs, dragLo, dragHi, dragDurMs;
     private double dragGrabMs;
@@ -70,6 +75,7 @@ internal sealed class TimelineControl : Control
         Controls.Add(vScroll);
         hScroll.ValueChanged += (_, _) => Invalidate();
         vScroll.ValueChanged += (_, _) => Invalidate();
+        autoScroll.Tick += (_, _) => AutoScrollTick();
         RebuildRows();
     }
 
@@ -335,6 +341,35 @@ internal sealed class TimelineControl : Control
         return hi - lo >= Project.StepMs ? (lo, hi) : null;
     }
 
+    // where a bar of durMs could go on light (ignoring the bar itself), as close to wantStart as
+    // possible: the gap it lands in and its start, or null if no gap on the light is long enough
+    private (int lo, int hi, int start)? FitBar(Light light, Bar bar, int wantStart, int durMs)
+    {
+        (int lo, int hi, int start)? best = null;
+        int bestDistance = int.MaxValue;
+        int lo = 0;
+        var others = light.Bars.Where(b => !ReferenceEquals(b, bar)).OrderBy(b => b.StartMs).ToList();
+        for (int idx = 0; idx <= others.Count; idx++)
+        {
+            int hi = idx < others.Count ? others[idx].StartMs : project.LengthMs;
+            if (hi - lo >= durMs)
+            {
+                int start = Math.Clamp(wantStart, lo, hi - durMs);
+                int distance = Math.Abs(start - wantStart);
+                if (distance < bestDistance)
+                {
+                    best = (lo, hi, start);
+                    bestDistance = distance;
+                }
+            }
+            if (idx < others.Count)
+            {
+                lo = Math.Max(lo, others[idx].EndMs);
+            }
+        }
+        return best;
+    }
+
     // ------------------------------------------------------------------ editing
 
     private void Change(Action edit)
@@ -388,6 +423,7 @@ internal sealed class TimelineControl : Control
             return;
         }
         drag = DragMode.None;
+        autoScroll.Stop();
         Capture = false;
         dragLight?.SortBars();
         if (commit)
@@ -448,11 +484,14 @@ internal sealed class TimelineControl : Control
         }
         drag = mode;
         dragLight = light;
+        dragController = row.Controller;
         dragBar = bar;
         dragBefore = before;
         selectedLight = light;
         selectedBar = bar;
+        dragMouse = e.Location;
         Capture = true;
+        autoScroll.Start();
         HoverText?.Invoke($"{project.Controllers[row.Controller].Name} / {light.Name}   {BarText(bar)}");
         Invalidate();
     }
@@ -466,16 +505,21 @@ internal sealed class TimelineControl : Control
         }
         if (drag != DragMode.None && dragBar != null)
         {
-            DragTo(e.X);
+            dragMouse = e.Location;
+            DragTo(e.X, e.Y);
             return;
         }
         Hover(e.Location);
     }
 
-    private void DragTo(int x)
+    private void DragTo(int x, int y)
     {
         var bar = dragBar!;
         double ms = XToMs(x);
+        if (drag == DragMode.Move)
+        {
+            MoveToRowAt(y, bar, SnapRound(ms - dragGrabMs));
+        }
         switch (drag)
         {
             case DragMode.Create:
@@ -499,8 +543,86 @@ internal sealed class TimelineControl : Control
                 bar.EndMs = Math.Min(dragHi, Math.Max(SnapRound(ms), bar.StartMs + Project.StepMs));
                 break;
         }
-        HoverText?.Invoke($"{dragLight?.Name}   {BarText(bar)}");
+        HoverText?.Invoke($"{project.Controllers[dragController].Name} / {dragLight?.Name}   {BarText(bar)}");
         Invalidate();
+    }
+
+    // while moving a bar: if the mouse is over another light and the bar fits there, take it
+    // across, landing as close to wantStart as the target light's other on-times allow
+    private void MoveToRowAt(int y, Bar bar, int wantStart)
+    {
+        // above or below the rows (while auto-scrolling) counts as the edge row
+        var row = RowAt(Math.Clamp(y, RulerHeight, ViewBottom - 1));
+        if (row == null || row.Kind != RowKind.Light)
+        {
+            return;
+        }
+        var target = LightOf(row);
+        if (ReferenceEquals(target, dragLight) || FitBar(target, bar, wantStart, dragDurMs) is not { } fit)
+        {
+            return;
+        }
+        dragLight!.Bars.Remove(bar);
+        bar.StartMs = fit.start;
+        bar.EndMs = fit.start + dragDurMs;
+        target.Bars.Add(bar);
+        target.SortBars();
+        (dragLo, dragHi) = (fit.lo, fit.hi);
+        dragLight = target;
+        dragController = row.Controller;
+        selectedLight = target;
+        CurrentController = row.Controller;
+    }
+
+    // while dragging with the mouse held past an edge, scroll that way - faster the further past
+    // it is - and keep the dragged bar under the mouse
+    private void AutoScrollTick()
+    {
+        if (drag == DragMode.None || dragBar == null)
+        {
+            autoScroll.Stop();
+            return;
+        }
+        if ((MouseButtons & MouseButtons.Left) == 0)
+        {
+            EndDrag(commit: true);   // the button came up somewhere we didn't see
+            return;
+        }
+        int margin = S(8);
+        int dx = 0, dy = 0;
+        if (dragMouse.X < NameWidth + margin)
+        {
+            dx = dragMouse.X - (NameWidth + margin);
+        }
+        else if (dragMouse.X > ViewRight - margin)
+        {
+            dx = dragMouse.X - (ViewRight - margin);
+        }
+        // only a bar move can change rows, so only it scrolls up and down
+        if (drag == DragMode.Move)
+        {
+            if (dragMouse.Y < RulerHeight + margin)
+            {
+                dy = dragMouse.Y - (RulerHeight + margin);
+            }
+            else if (dragMouse.Y > ViewBottom - margin)
+            {
+                dy = dragMouse.Y - (ViewBottom - margin);
+            }
+        }
+        if (dx == 0 && dy == 0)
+        {
+            return;
+        }
+        int oldX = ScrollX, oldY = ScrollY;
+        SetScrollX(ScrollX + Speed(dx));
+        SetScrollY(ScrollY + Speed(dy));
+        if (ScrollX != oldX || ScrollY != oldY)
+        {
+            DragTo(dragMouse.X, dragMouse.Y);
+        }
+
+        int Speed(int past) => past == 0 ? 0 : Math.Sign(past) * Math.Min(S(4) + Math.Abs(past) / 2, S(60));
     }
 
     private void Hover(Point p)
@@ -819,6 +941,7 @@ internal sealed class TimelineControl : Control
         if (disposing)
         {
             menu.Dispose();
+            autoScroll.Dispose();
         }
         base.Dispose(disposing);
     }

@@ -116,6 +116,18 @@ public static class PatternFile
         return text.ToString();
     }
 
+    // plain list of the controller's light names by port, saved beside the pattern file
+    public static string NamesText(LightController controller)
+    {
+        var text = new StringBuilder();
+        text.Append($"{OneLine(controller.Name)} - lights by port\r\n\r\n");
+        for (int idx = 0; idx < controller.Lights.Count; idx++)
+        {
+            text.Append($"{idx + 1,2}. {OneLine(controller.Lights[idx].Name)}\r\n");
+        }
+        return text.ToString();
+    }
+
     // read a pattern file the same way the controller does (LightDriverCode ParsePattern()):
     // blank lines and anything after # or // ignored, '{' '}' ',' and a 0b prefix skipped
     public static ParseResult Parse(string text)

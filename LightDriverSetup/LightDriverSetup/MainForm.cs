@@ -397,7 +397,8 @@ internal sealed class MainForm : Form
                           (oddTimes ? " Some times aren't whole tenths of a second - they're kept as they are." : "");
     }
 
-    // one pattern file per controller, named after the controller
+    // one pattern file per controller, named after the controller, plus "<name> lights.txt" with
+    // its light names by port
     private void ExportPatterns()
     {
         using var dialog = new FolderBrowserDialog
@@ -412,7 +413,7 @@ internal sealed class MainForm : Form
         }
         string folder = dialog.SelectedPath;
         lastExportFolder = folder;
-        var files = new List<(string Path, string Text, int Steps)>();
+        var files = new List<(string Path, string Text, int Steps, string NamesPath, string NamesText)>();
         var problems = new List<string>();
         var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var controller in project.Controllers)
@@ -431,13 +432,17 @@ internal sealed class MainForm : Form
             }
             string baseName = SafeFileName(controller.Name);
             string name = baseName;
-            for (int n = 2; !usedNames.Add(name); n++)
+            for (int n = 2; usedNames.Contains(name) || usedNames.Contains(name + " lights"); n++)
             {
                 name = $"{baseName} ({n})";
             }
-            files.Add((Path.Combine(folder, name + ".txt"), text, steps.Count));
+            usedNames.Add(name);
+            usedNames.Add(name + " lights");
+            files.Add((Path.Combine(folder, name + ".txt"), text, steps.Count,
+                Path.Combine(folder, name + " lights.txt"), PatternFile.NamesText(controller)));
         }
-        var existing = files.Where(f => File.Exists(f.Path)).Select(f => Path.GetFileName(f.Path)).ToList();
+        var existing = files.SelectMany(f => new[] { f.Path, f.NamesPath })
+            .Where(path => File.Exists(path)).Select(path => Path.GetFileName(path)).ToList();
         if (existing.Count > 0 &&
             MessageBox.Show(this, "Replace these files?\n\n" + string.Join("\n", existing), "Export",
                 MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
@@ -455,6 +460,16 @@ internal sealed class MainForm : Form
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 problems.Add($"{Path.GetFileName(file.Path)}: {ex.Message}");
+                continue;
+            }
+            try
+            {
+                File.WriteAllText(file.NamesPath, file.NamesText, new UTF8Encoding(false));
+                saved.Add($"{Path.GetFileName(file.NamesPath)}   (light names)");
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                problems.Add($"{Path.GetFileName(file.NamesPath)}: {ex.Message}");
             }
         }
         string message = saved.Count > 0
