@@ -67,13 +67,6 @@ public static class PatternFile
         return result;
     }
 
-    // the controller box has its outputs 9-16 wired in reverse: light 9 is on file port 16, light 10
-    // on port 15 ... light 16 on port 9. Lights 1-8 are on ports 1-8. Only the pattern file uses
-    // this - the editor and the light names keep the lights in their own order. Both are 0-based
-    // and the mapping is its own inverse, so it also turns a file port back into a light
-    public static int FilePort(int light) => light < 8 ? light : 23 - light;
-
-    // bit 15 = file port 1
     public static ushort BitsAt(LightController controller, int ms)
     {
         ushort bits = 0;
@@ -81,7 +74,7 @@ public static class PatternFile
         {
             if (controller.Lights[idx].IsOnAt(ms))
             {
-                bits |= (ushort)(1 << (15 - FilePort(idx)));
+                bits |= (ushort)(1 << (15 - idx));
             }
         }
         return bits;
@@ -110,14 +103,9 @@ public static class PatternFile
         Line("#   first character = port 1 ... last character = port 16, 1 = on, 0 = off");
         Line("# Steps play in order and start over after the last one.");
         Line("#");
-        // by file port, so the controller's light buttons get the name of the light each port drives
-        for (int port = 0; port < Ports; port++)
+        for (int idx = 0; idx < controller.Lights.Count; idx++)
         {
-            int light = FilePort(port);
-            if (light < controller.Lights.Count)
-            {
-                Line($"# port {port + 1} = {OneLine(controller.Lights[light].Name)}");
-            }
+            Line($"# port {idx + 1} = {OneLine(controller.Lights[idx].Name)}");
         }
         Line("#");
         Line("# port 1 ... port 16   ms");
@@ -213,8 +201,7 @@ public static class PatternFile
         return result;
     }
 
-    // replace the controller's on-times (and names, where the file has them) with the file's steps.
-    // openSince and the loops are by light; FilePort() finds the light's bit and name in the file
+    // replace the controller's on-times (and names, where the file has them) with the file's steps
     public static void ApplyTo(LightController controller, ParseResult parsed)
     {
         var openSince = new int?[Ports];
@@ -227,7 +214,7 @@ public static class PatternFile
         {
             for (int idx = 0; idx < Ports; idx++)
             {
-                bool on = (step.Bits & (1 << (15 - FilePort(idx)))) != 0;
+                bool on = (step.Bits & (1 << (15 - idx))) != 0;
                 if (on && openSince[idx] == null)
                 {
                     openSince[idx] = time;
@@ -246,9 +233,9 @@ public static class PatternFile
             {
                 controller.Lights[idx].Bars.Add(new Bar { StartMs = start, EndMs = time });
             }
-            if (!string.IsNullOrWhiteSpace(parsed.Names[FilePort(idx)]))
+            if (!string.IsNullOrWhiteSpace(parsed.Names[idx]))
             {
-                controller.Lights[idx].Name = parsed.Names[FilePort(idx)]!;
+                controller.Lights[idx].Name = parsed.Names[idx]!;
             }
         }
     }
