@@ -13,7 +13,7 @@
 #include <sys/time.h>
 
 // firmware version shown on the display at startup - bump when releasing
-#define FW_VERSION "1.4.0"
+#define FW_VERSION "1.4.1"
 #define DEVICE_NAME "LightDriverCode"
 
 // ----- clock and display schedule -----
@@ -44,6 +44,7 @@ volatile LightsMode lightsMode = LIGHTS_PATTERN; // what loop() is doing now - s
 // the schedule says (all on / off / pattern)
 volatile bool playNowRequested = false;
 volatile bool playNowActive = false;
+volatile bool stopNowRequested = false;  // "Stop" - end a play now run early, back to the schedule
 // per-light buttons: the web handler XORs the pressed lights into pendingToggles (bit 15 = port 1)
 // or sets resumeRequested; loop() applies them (TakeManualRequests())
 volatile uint16_t pendingToggles = 0;

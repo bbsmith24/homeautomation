@@ -289,6 +289,18 @@ void setup()
 void loop()
 {
   TakePendingPattern();
+  if(stopNowRequested)
+  {
+    stopNowRequested = false;
+    playNowRequested = false;
+    if(playNowActive)
+    {
+      #ifdef DEBUG_VERBOSE
+        Serial.println("[Schedule] play now stopped");
+      #endif
+      EndPlayNow();
+    }
+  }
   if(playNowRequested)
   {
     StartPlayNow();
@@ -844,9 +856,9 @@ input,button{font-size:1.2em}
 <p>Current time: <span class="t" id="browser"></span></p>
 <p>Controller clock: <span class="t" id="esp">{{ESPTIME}}</span></p>
 <p>Lights: <b id="state">{{STATE}}</b></p>
-<p><button type="button" id="playnow">Play pattern now</button></p>
+<p><button type="button" id="playnow">Play pattern now</button> <button type="button" id="stopnow">Stop</button></p>
 <p class="note">Plays the pattern through once from the start, then goes back to what the
-schedule says (all on, off, or the pattern).</p>
+schedule says (all on, off, or the pattern). Stop ends it early and goes back to the schedule.</p>
 <h3>Lights</h3>
 <div class="lights" id="lights">{{BUTTONS}}</div>
 <p><button type="button" id="resume">Resume schedule</button></p>
@@ -912,6 +924,12 @@ $('resume').addEventListener('click',function(){lightsPost('/resume');});
 // play the pattern once now - the status line shows it playing
 $('playnow').addEventListener('click',function(){
  fetch('/playnow',{method:'POST'}).then(function(r){return r.text();})
+  .then(function(t){$('state').textContent=t;})
+  .catch(function(){$('state').textContent='controller not responding';});
+});
+// stop a play now run early
+$('stopnow').addEventListener('click',function(){
+ fetch('/stopnow',{method:'POST'}).then(function(r){return r.text();})
   .then(function(t){$('state').textContent=t;})
   .catch(function(){$('state').textContent='controller not responding';});
 });
@@ -1056,6 +1074,13 @@ void Setup_WebPages()
   {
     playNowRequested = true;
     request->send(200, "text/plain", "playing the pattern once now, then back to the schedule");
+  });
+  // stop a play now run early - loop() goes back to the schedule (EndPlayNow())
+  server.on("/stopnow", HTTP_POST, [](AsyncWebServerRequest *request)
+  {
+    bool playing = playNowActive || playNowRequested;
+    stopNowRequested = true;
+    request->send(200, "text/plain", playing ? "stopped - back to the schedule" : "the pattern isn't playing now");
   });
   server.on("/settime", HTTP_POST, [](AsyncWebServerRequest *request)
   {
