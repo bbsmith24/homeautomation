@@ -48,6 +48,8 @@ String patternUpload;              // pattern file being uploaded (web server's 
 bool patternUploadTooBig = false;
 void LoadSettings();
 void ApplyTimeZone(int offsetMin);
+bool ApplyTimeZoneRule(const char *rule, long long checkEpoch, int checkOffsetMin);
+String TzRuleNow();
 bool SetClockFromRequest(AsyncWebServerRequest *request);
 bool ClockSet();
 String ClockString();
@@ -627,16 +629,77 @@ int HHMMToMinutes(const String &hhmm)
   }
   return hh * 60 + mm;
 }
-// local time = UTC - offsetMin, as a POSIX TZ string. getTimezoneOffset() and POSIX share the sign
-// convention (both positive west of UTC), e.g. 300 (US Eastern standard) -> "LOC5:00". No DST rules -
-// open the setup page again after a DST change
+// make rule the time zone in use (tzRule, TZ) - copied under tzMux, the web task reads it
+static void SetTz(const char *rule)
+{
+  portENTER_CRITICAL(&tzMux);
+  strlcpy(tzRule, rule, sizeof(tzRule));
+  portEXIT_CRITICAL(&tzMux);
+  setenv("TZ", rule, 1);
+  tzset();
+}
+String TzRuleNow()
+{
+  char copy[TZ_RULE_MAX];
+  portENTER_CRITICAL(&tzMux);
+  strlcpy(copy, tzRule, sizeof(copy));
+  portEXIT_CRITICAL(&tzMux);
+  return String(copy);
+}
+// minutes UTC is ahead of local time at t (the getTimezoneOffset() sign) under the current TZ
+static int LocalOffsetMin(time_t t)
+{
+  struct tm local, utc;
+  localtime_r(&t, &local);
+  gmtime_r(&t, &utc);
+  int dayDiff = local.tm_yday - utc.tm_yday;
+  if(local.tm_year != utc.tm_year)
+  {
+    dayDiff = (local.tm_year > utc.tm_year) ? 1 : -1;
+  }
+  int aheadMin = dayDiff * 1440 + (local.tm_hour * 60 + local.tm_min) - (utc.tm_hour * 60 + utc.tm_min);
+  return -aheadMin;
+}
+// fixed local time = UTC - offsetMin, no daylight saving. getTimezoneOffset() and POSIX share the
+// sign convention (both positive west of UTC), e.g. 300 (US Eastern standard) -> "LOC5:00"
 void ApplyTimeZone(int offsetMin)
 {
   char tz[24];
   int absMin = abs(offsetMin);
   snprintf(tz, sizeof(tz), "LOC%s%d:%02d", (offsetMin < 0) ? "-" : "", absMin / 60, absMin % 60);
-  setenv("TZ", tz, 1);
-  tzset();
+  SetTz(tz);
+}
+// a POSIX TZ rule with daylight saving dates, from the setup page (tzRule() in its script). Only
+// letters, digits and + - : , . / < > are allowed. With checkEpoch set, the rule has to give the
+// browser's own offset at that time (checkOffsetMin) or it's turned down - a rule the ESP32 reads
+// differently from the browser never gets used. false = not used, the time zone is unchanged
+bool ApplyTimeZoneRule(const char *rule, long long checkEpoch, int checkOffsetMin)
+{
+  size_t len = strlen(rule);
+  if((len < 4) || (len >= TZ_RULE_MAX))
+  {
+    return false;
+  }
+  for(size_t idx = 0; idx < len; idx++)
+  {
+    char ch = rule[idx];
+    if(!isalnum((unsigned char)ch) && !strchr("+-:,./<>", ch))
+    {
+      return false;
+    }
+  }
+  String before = TzRuleNow();
+  SetTz(rule);
+  if((checkEpoch > 0) && (LocalOffsetMin((time_t)checkEpoch) != checkOffsetMin))
+  {
+    #ifdef DEBUG_VERBOSE
+      Serial.printf("[Clock] time zone rule %s gives %d min, browser says %d - not used\n",
+        rule, LocalOffsetMin((time_t)checkEpoch), checkOffsetMin);
+    #endif
+    SetTz(before.c_str());
+    return false;
+  }
+  return true;
 }
 void LoadSettings()
 {
@@ -644,15 +707,22 @@ void LoadSettings()
   displayStartMin = prefs.getInt("start", 0);
   displayEndMin = prefs.getInt("end", 0);
   tzOffsetMin = prefs.getInt("tzoff", 0);
+  String savedRule = prefs.getString("tz", "");
   prefs.end();
-  ApplyTimeZone(tzOffsetMin);
+  // saved rule (with daylight saving), or the fixed offset from older firmware / no rule sent
+  if((savedRule.length() == 0) || !ApplyTimeZoneRule(savedRule.c_str(), 0, 0))
+  {
+    ApplyTimeZone(tzOffsetMin);
+  }
   #ifdef DEBUG_VERBOSE
-    Serial.printf("[Clock] %s, display %s - %s, tz offset %d min\n", ClockString().c_str(),
-      MinutesToHHMM(displayStartMin).c_str(), MinutesToHHMM(displayEndMin).c_str(), tzOffsetMin);
+    Serial.printf("[Clock] %s, display %s - %s, time zone %s\n", ClockString().c_str(),
+      MinutesToHHMM(displayStartMin).c_str(), MinutesToHHMM(displayEndMin).c_str(), TzRuleNow().c_str());
   #endif
 }
-// set the ESP32 clock from the browser's "epoch" (UTC seconds) and "tzoff" (getTimezoneOffset())
-// POST fields. Runs in the web server's task - only sets values, loop() does the I2C/OLED work
+// set the ESP32 clock from the browser's "epoch" (UTC seconds), "tzoff" (getTimezoneOffset()) and
+// "tz" (POSIX rule with the daylight saving dates; without it, or if it doesn't check out, the
+// fixed tzoff is used) POST fields. Runs in the web server's task - only sets values, loop() does
+// the I2C/OLED work
 bool SetClockFromRequest(AsyncWebServerRequest *request)
 {
   if(!request->hasParam("epoch", true) || !request->hasParam("tzoff", true))
@@ -667,17 +737,25 @@ bool SetClockFromRequest(AsyncWebServerRequest *request)
   }
   struct timeval tv = { (time_t)epoch, 0 };
   settimeofday(&tv, nullptr);
-  if(offsetMin != tzOffsetMin)
+  String savedBefore = TzRuleNow();
+  String rule = request->hasParam("tz", true) ? request->getParam("tz", true)->value() : String("");
+  bool ruleUsed = (rule.length() > 0) && ApplyTimeZoneRule(rule.c_str(), epoch, offsetMin);
+  if(!ruleUsed)
+  {
+    ApplyTimeZone(offsetMin);
+  }
+  // flash only when something changed - the page sends this every time it opens
+  if((offsetMin != tzOffsetMin) || (TzRuleNow() != savedBefore))
   {
     tzOffsetMin = offsetMin;
     prefs.begin(PREFS_NAMESPACE, false);
     prefs.putInt("tzoff", offsetMin);
+    prefs.putString("tz", ruleUsed ? rule : String(""));
     prefs.end();
   }
-  ApplyTimeZone(offsetMin);
   statusDirty = true;
   #ifdef DEBUG_VERBOSE
-    Serial.printf("[Clock] set to %s (tz offset %d min)\n", ClockString().c_str(), offsetMin);
+    Serial.printf("[Clock] set to %s (time zone %s)\n", ClockString().c_str(), TzRuleNow().c_str());
   #endif
   return true;
 }
@@ -936,15 +1014,15 @@ schedule waits, until you press Resume schedule or Play pattern now.</p>
 <input type="time" id="start" name="start" value="{{START}}" required>
 <label for="end">Display end time</label>
 <input type="time" id="end" name="end" value="{{END}}" required>
-<input type="hidden" id="epoch" name="epoch"><input type="hidden" id="tzoff" name="tzoff">
+<input type="hidden" id="epoch" name="epoch"><input type="hidden" id="tzoff" name="tzoff"><input type="hidden" id="tz" name="tz">
 <p><button type="submit">Save</button></p>
 </form>
 <p class="note">Inside the display window the pattern plays for the first {{RUN}} minutes of every
 {{CYCLE}} (on the clock: :00, :15, ...) and the pattern file's default lights are on the rest of the
 time (all lights if the file has no default); outside it all lights are off. Same start and end time = all day. A start later than the end runs
-overnight (e.g. 17:00 to 01:00). The controller clock is set from this device's time when this
-page opens; it is lost when power is removed, so open this page again after a power cut or a
-daylight saving change.</p>
+overnight (e.g. 17:00 to 01:00). The controller clock and time zone are set from this device
+when this page opens. Daylight saving changes happen by themselves (time zone rule:
+<code>{{TZ}}</code>). The clock is lost when power is removed, so open this page again after a power cut.</p>
 <h3>Pattern</h3>
 <p>Current pattern: <b id="pattern">{{PATTERN}}</b></p>
 <form id="upform">
@@ -960,11 +1038,35 @@ A file with an error is rejected and the current pattern keeps playing.</p>
 <p><a href="/update">Firmware update</a></p>
 <script>
 function $(id){return document.getElementById(id);}
-function fillTime(){var d=new Date();$('epoch').value=Math.floor(d.getTime()/1000);$('tzoff').value=d.getTimezoneOffset();}
+// this device's time zone as a POSIX TZ rule, e.g. "STD5DST4,M3.2.0/2,M11.1.0/2" for US Eastern:
+// finds this year's daylight saving changes and writes each as month.week.weekday/local time
+// (week 5 = last), so the controller switches by itself every year. No DST = fixed offset
+function tzOff(m){var a=Math.abs(m),s=(m<0?'-':'')+Math.floor(a/60);if(a%60)s+=':'+('0'+a%60).slice(-2);return s;}
+function tzRule(){
+ var y=new Date().getFullYear(),t0=Date.UTC(y,0,1),t1=Date.UTC(y+1,0,1),H=3600000,ch=[];
+ function off(t){return new Date(t).getTimezoneOffset();}
+ for(var t=t0+H;t<=t1;t+=H){
+  if(off(t)!=off(t-H)){var lo=t-H,hi=t;
+   while(hi-lo>1000){var m=Math.floor((lo+hi)/2);if(off(m)==off(lo))lo=m;else hi=m;}
+   ch.push(Math.floor(hi/60000)*60000);}
+ }
+ var std=Math.max(off(t0),off(Date.UTC(y,6,1))),dst=Math.min(off(t0),off(Date.UTC(y,6,1)));
+ if(ch.length!=2||std==dst)return 'STD'+tzOff(off(Date.now()));
+ function rule(t){
+  var o=off(t-1000),w=new Date(t-o*60000),d=w.getUTCDate(),
+   dim=new Date(Date.UTC(w.getUTCFullYear(),w.getUTCMonth()+1,0)).getUTCDate(),
+   r='M'+(w.getUTCMonth()+1)+'.'+(d+7>dim?5:Math.ceil(d/7))+'.'+w.getUTCDay()+'/'+w.getUTCHours();
+  if(w.getUTCMinutes())r+=':'+('0'+w.getUTCMinutes()).slice(-2);
+  return r;
+ }
+ var start=(off(ch[0])==dst)?ch[0]:ch[1],end=(start==ch[0])?ch[1]:ch[0];
+ return 'STD'+tzOff(std)+'DST'+tzOff(dst)+','+rule(start)+','+rule(end);
+}
+function fillTime(){var d=new Date();$('epoch').value=Math.floor(d.getTime()/1000);$('tzoff').value=d.getTimezoneOffset();$('tz').value=tzRule();}
 function tick(){$('browser').textContent=new Date().toLocaleString();}
 tick();setInterval(tick,1000);
 fillTime();
-fetch('/settime',{method:'POST',body:new URLSearchParams({epoch:$('epoch').value,tzoff:$('tzoff').value})})
+fetch('/settime',{method:'POST',body:new URLSearchParams({epoch:$('epoch').value,tzoff:$('tzoff').value,tz:$('tz').value})})
  .then(function(r){return r.text();}).then(function(t){$('esp').textContent=t;});
 // controller clock and lights status, once a second - the next request waits for the last one
 function poll(){
@@ -1054,6 +1156,7 @@ void SendSetupPage(AsyncWebServerRequest *request)
   page.replace("{{NAME}}", WIFI_HOSTNAME);
   page.replace("{{VERSION}}", FW_VERSION);
   page.replace("{{ESPTIME}}", ClockString());
+  page.replace("{{TZ}}", HtmlEscape(TzRuleNow()));
   page.replace("{{START}}", MinutesToHHMM(displayStartMin));
   page.replace("{{END}}", MinutesToHHMM(displayEndMin));
   page.replace("{{STATE}}", LightsStateString());
@@ -1100,8 +1203,8 @@ String StatusJson(uint16_t bits, const String &state)
 }
 //
 // / and /setup - setup page, /status - controller clock and lights status (JSON, polled by the
-// page), /settime - set the clock (POST epoch, tzoff), /save - display window plus clock
-// (POST start, end, epoch, tzoff)
+// page), /settime - set the clock (POST epoch, tzoff, tz), /save - display window plus clock
+// (POST start, end, epoch, tzoff, tz)
 //
 void Setup_WebPages()
 {

@@ -13,7 +13,7 @@
 #include <sys/time.h>
 
 // firmware version shown on the display at startup - bump when releasing
-#define FW_VERSION "1.5.1"
+#define FW_VERSION "1.6.0"
 #define DEVICE_NAME "LightDriverCode"
 
 // ----- clock and display schedule -----
@@ -22,13 +22,19 @@
 // midnight); outside that window every light is off. Start == end means all day, start > end runs
 // overnight (e.g. 17:00 - 01:00). Until the clock has been set the pattern plays all the time.
 // The ESP32 keeps its clock through a restart (OTA) but not through a power cycle - open the setup
-// page again after power is restored. Start/end/time zone are saved in flash (Preferences).
+// page again after power is restored. Start/end/time zone are saved in flash (Preferences). The
+// time zone includes the daylight saving rule, so DST changes need no visit to the setup page.
 Preferences prefs;
 #define PREFS_NAMESPACE "lightdrv"
 #define CLOCK_VALID_EPOCH 1700000000L   // anything before Nov 2023 means the clock was never set
 volatile int displayStartMin = 0;       // 0 / 0 = all day until set on the setup page
 volatile int displayEndMin = 0;
 volatile int tzOffsetMin = 0;           // browser's getTimezoneOffset(): minutes UTC is ahead of local
+// POSIX TZ rule from the setup page, with the daylight saving dates (e.g. "STD5DST4,M3.2.0/2,M11.1.0/2")
+// so the clock changes by itself. Saved in flash as "tz"; empty = fixed tzOffsetMin. Under tzMux
+#define TZ_RULE_MAX 64
+char tzRule[TZ_RULE_MAX] = "";
+portMUX_TYPE tzMux = portMUX_INITIALIZER_UNLOCKED;
 volatile bool statusDirty = true;       // web handler changed clock/schedule - loop() redraws the OLED
 // inside the window the pattern plays for PATTERN_RUN_MIN out of every PATTERN_CYCLE_MIN minutes,
 // lined up with the clock (10 / 15 = :00-:10, :15-:25, :30-:40, :45-:55); the default lights otherwise
