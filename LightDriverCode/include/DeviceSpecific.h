@@ -13,7 +13,7 @@
 #include <sys/time.h>
 
 // firmware version shown on the display at startup - bump when releasing
-#define FW_VERSION "1.5.0"
+#define FW_VERSION "1.5.1"
 #define DEVICE_NAME "LightDriverCode"
 
 // ----- clock and display schedule -----
@@ -31,9 +31,13 @@ volatile int displayEndMin = 0;
 volatile int tzOffsetMin = 0;           // browser's getTimezoneOffset(): minutes UTC is ahead of local
 volatile bool statusDirty = true;       // web handler changed clock/schedule - loop() redraws the OLED
 // inside the window the pattern plays for PATTERN_RUN_MIN out of every PATTERN_CYCLE_MIN minutes,
-// lined up with the clock (5 / 15 = :00-:05, :15-:20, :30-:35, :45-:50); all lights on otherwise
-#define PATTERN_RUN_MIN 5
+// lined up with the clock (10 / 15 = :00-:10, :15-:25, :30-:40, :45-:55); the default lights otherwise
+#define PATTERN_RUN_MIN 10
 #define PATTERN_CYCLE_MIN 15
+// the cycle is counted from local midnight, so it has to fit the day exactly or the last cycle
+// before midnight is cut short (an overnight window would see the pattern restart early at 00:00)
+static_assert((24 * 60) % PATTERN_CYCLE_MIN == 0, "PATTERN_CYCLE_MIN must divide 1440 (minutes per day)");
+static_assert(PATTERN_RUN_MIN <= PATTERN_CYCLE_MIN, "PATTERN_RUN_MIN must not be longer than PATTERN_CYCLE_MIN");
 // LIGHTS_MANUAL - a light's button on the setup page was pressed: the lights hold what the buttons
 // set (starting from what was on at the time) and the schedule waits until "Resume schedule" or
 // "Play pattern now" is pressed
