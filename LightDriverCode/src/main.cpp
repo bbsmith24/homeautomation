@@ -37,7 +37,8 @@ void onOTAStart();
 void onOTAProgress(size_t current, size_t final);
 void onOTAEnd(bool success);
 void Setup_WebPages();
-bool ParsePattern(const String &text, std::vector<PatternStep> &steps, String &err);
+bool ParsePattern(const String &text, std::vector<PatternStep> &steps, uint16_t &defaultOut, bool &hasDefault, String &err);
+bool ParseBits(const char *token, uint16_t &word);
 void UseBuiltInPattern();
 void LoadPattern();
 void TakePendingPattern();
@@ -278,7 +279,7 @@ void setup()
   Setup_WebPages();
   OTA_Setup();
 
-  // lights for the current time - pattern step 0, all on or all off. PlayPattern() takes it from here
+  // lights for the current time - pattern step 0, the default lights or all off. PlayPattern() takes it from here
   lightsMode = LightsModeNow();
   EnterLightsMode(lightsMode);
   ShowScheduleStatus();
@@ -318,11 +319,17 @@ void loop()
 // parse a pattern file into steps. One step per line: 16 '0'/'1' characters (first = port 1)
 // then the time in ms, separated by spaces/tabs. Blank lines and anything after '#' or '//' are
 // ignored; '{', '}', ',' and a "0b" prefix are skipped so lines copied from the old pattern1[]
-// array ({ 0b0000000000000001, 500 },) work too. On error returns false with the line in err
+// array ({ 0b0000000000000001, 500 },) work too. A "[pattern]" line starts the steps (optional),
+// a "[default]" line the default section: one line of 16 '0'/'1' characters with no time, returned
+// in defaultOut with hasDefault set (no section - all on, hasDefault false).
+// On error returns false with the line in err
 //
-bool ParsePattern(const String &text, std::vector<PatternStep> &steps, String &err)
+bool ParsePattern(const String &text, std::vector<PatternStep> &steps, uint16_t &defaultOut, bool &hasDefault, String &err)
 {
   steps.clear();
+  defaultOut = DEFAULT_ALL_ON;
+  hasDefault = false;
+  bool inDefault = false;
   int lineNo = 0;
   int pos = 0;
   int textLen = text.length();
@@ -346,11 +353,31 @@ bool ParsePattern(const String &text, std::vector<PatternStep> &steps, String &e
     {
       line.remove(cut);
     }
+    line.replace('\r', ' ');
+    line.trim();
+    if(line.startsWith("["))
+    {
+      String section = line;
+      section.toLowerCase();
+      if(section == "[pattern]")
+      {
+        inDefault = false;
+      }
+      else if(section == "[default]")
+      {
+        inDefault = true;
+      }
+      else
+      {
+        err = "line " + String(lineNo) + ": unknown section \"" + line + "\" - only [pattern] and [default]";
+        return false;
+      }
+      continue;
+    }
     line.replace('{', ' ');
     line.replace('}', ' ');
     line.replace(',', ' ');
     line.replace('\t', ' ');
-    line.replace('\r', ' ');
     line.trim();
     if(line.length() == 0)
     {
@@ -358,33 +385,37 @@ bool ParsePattern(const String &text, std::vector<PatternStep> &steps, String &e
     }
     char bitsTok[40], msTok[16], extraTok[8];
     int count = sscanf(line.c_str(), "%39s %15s %7s", bitsTok, msTok, extraTok);
+    uint16_t word = 0;
+    if(inDefault)
+    {
+      if(count != 1)
+      {
+        err = "line " + String(lineNo) + ": the default is 16 bits with no time, got \"" + line + "\"";
+        return false;
+      }
+      if(hasDefault)
+      {
+        err = "line " + String(lineNo) + ": the default section can only have one line";
+        return false;
+      }
+      if(!ParseBits(bitsTok, word))
+      {
+        err = "line " + String(lineNo) + ": need " + String(DEFINED_OUTPUTS) + " characters of 0 or 1 (\"" + bitsTok + "\")";
+        return false;
+      }
+      defaultOut = word;
+      hasDefault = true;
+      continue;
+    }
     if(count != 2)
     {
       err = "line " + String(lineNo) + ": expected 16 bits then a time in ms, got \"" + line + "\"";
       return false;
     }
-    const char *bits = bitsTok;
-    if((bits[0] == '0') && ((bits[1] == 'b') || (bits[1] == 'B')))
+    if(!ParseBits(bitsTok, word))
     {
-      bits += 2;
-    }
-    if(strlen(bits) != DEFINED_OUTPUTS)
-    {
-      err = "line " + String(lineNo) + ": need " + String(DEFINED_OUTPUTS) + " bits, got " + String(strlen(bits)) + " (\"" + bits + "\")";
+      err = "line " + String(lineNo) + ": need " + String(DEFINED_OUTPUTS) + " characters of 0 or 1 (\"" + bitsTok + "\")";
       return false;
-    }
-    uint16_t word = 0;
-    for(int idx = 0; idx < DEFINED_OUTPUTS; idx++)
-    {
-      if((bits[idx] != '0') && (bits[idx] != '1'))
-      {
-        err = "line " + String(lineNo) + ": bits can only be 0 or 1 (\"" + bits + "\")";
-        return false;
-      }
-      if(bits[idx] == '1')
-      {
-        word |= (1u << (15 - idx));   // first character = bit 15 = port 1
-      }
     }
     char *msEnd;
     unsigned long ms = strtoul(msTok, &msEnd, 10);
@@ -404,6 +435,32 @@ bool ParsePattern(const String &text, std::vector<PatternStep> &steps, String &e
   {
     err = "no steps in the file";
     return false;
+  }
+  return true;
+}
+// 16 '0'/'1' characters (optional "0b" prefix), first = bit 15 = port 1. False if not
+bool ParseBits(const char *token, uint16_t &word)
+{
+  const char *bits = token;
+  if((bits[0] == '0') && ((bits[1] == 'b') || (bits[1] == 'B')))
+  {
+    bits += 2;
+  }
+  if(strlen(bits) != DEFINED_OUTPUTS)
+  {
+    return false;
+  }
+  word = 0;
+  for(int idx = 0; idx < DEFINED_OUTPUTS; idx++)
+  {
+    if((bits[idx] != '0') && (bits[idx] != '1'))
+    {
+      return false;
+    }
+    if(bits[idx] == '1')
+    {
+      word |= (1u << (15 - idx));
+    }
   }
   return true;
 }
@@ -462,6 +519,9 @@ void UseBuiltInPattern()
   pattern.assign(pattern1, pattern1 + PATTERN1_STEPS);
   patternStepCount = pattern.size();
   patternFromFile = false;
+  defaultBits = DEFAULT_ALL_ON;
+  defaultBitsShown = DEFAULT_ALL_ON;
+  patternHasDefault = false;
 }
 // at startup: mount LittleFS (formats the data partition the first time) and load PATTERN_FILE
 void LoadPattern()
@@ -486,7 +546,9 @@ void LoadPattern()
   file.close();
   String err;
   std::vector<PatternStep> steps;
-  if(!ParsePattern(text, steps, err))
+  uint16_t fileDefault;
+  bool hasDefault;
+  if(!ParsePattern(text, steps, fileDefault, hasDefault, err))
   {
     #ifdef DEBUG_VERBOSE
       Serial.printf("[Pattern] %s: %s - using built-in pattern1\n", PATTERN_FILE, err.c_str());
@@ -496,6 +558,9 @@ void LoadPattern()
   pattern.swap(steps);
   patternStepCount = pattern.size();
   patternFromFile = true;
+  defaultBits = fileDefault;
+  defaultBitsShown = fileDefault;
+  patternHasDefault = hasDefault;
   ParsePortNames(text, portNames);
   #ifdef DEBUG_VERBOSE
     Serial.printf("[Pattern] %u steps from %s\n", (unsigned)pattern.size(), PATTERN_FILE);
@@ -511,16 +576,18 @@ void TakePendingPattern()
   portENTER_CRITICAL(&patternMux);
   std::vector<PatternStep> *steps = pendingPattern;
   pendingPattern = nullptr;
+  defaultBits = pendingDefaultBits;
   portEXIT_CRITICAL(&patternMux);
   pattern.swap(*steps);
   delete steps;
   #ifdef DEBUG_VERBOSE
-    Serial.printf("[Pattern] new pattern, %u steps\n", (unsigned)pattern.size());
+    Serial.printf("[Pattern] new pattern, %u steps, default %s\n", (unsigned)pattern.size(), BitsString(defaultBits).c_str());
   #endif
   patternStep = 0;
-  if(lightsMode == LIGHTS_PATTERN)
+  // restart the pattern, or show the new default if that's what's on now
+  if((lightsMode == LIGHTS_PATTERN) || (lightsMode == LIGHTS_DEFAULT))
   {
-    EnterLightsMode(LIGHTS_PATTERN);
+    EnterLightsMode(lightsMode);
   }
 }
 // ================================ end pattern file functions ================================
@@ -634,7 +701,7 @@ bool InDisplayWindow()
 }
 // what the lights should be doing now: off outside the display window; inside it the pattern for
 // the first PATTERN_RUN_MIN of every PATTERN_CYCLE_MIN (counted from local midnight, so it lines
-// up with the clock) and all on for the rest. Before the clock is set the same cycle runs on
+// up with the clock) and the default lights for the rest. Before the clock is set the same cycle runs on
 // time since power-up
 LightsMode LightsModeNow()
 {
@@ -646,7 +713,7 @@ LightsMode LightsModeNow()
   struct tm tmNow;
   localtime_r(&now, &tmNow);
   long secOfDay = tmNow.tm_hour * 3600L + tmNow.tm_min * 60L + tmNow.tm_sec;
-  return ((secOfDay % (PATTERN_CYCLE_MIN * 60L)) < (PATTERN_RUN_MIN * 60L)) ? LIGHTS_PATTERN : LIGHTS_ALL_ON;
+  return ((secOfDay % (PATTERN_CYCLE_MIN * 60L)) < (PATTERN_RUN_MIN * 60L)) ? LIGHTS_PATTERN : LIGHTS_DEFAULT;
 }
 const char *LightsModeName(LightsMode mode)
 {
@@ -655,7 +722,7 @@ const char *LightsModeName(LightsMode mode)
     case LIGHTS_OFF:     return "off";
     case LIGHTS_PATTERN: return "pattern";
     case LIGHTS_MANUAL:  return "manual";
-    default:             return "all on";
+    default:             return "default";
   }
 }
 // switch the outputs to a mode - the pattern always starts again from step 0
@@ -677,7 +744,7 @@ void EnterLightsMode(LightsMode mode)
   else
   {
     // UpdateLights() treats missing characters as off, so "" = all off
-    UpdateLights((mode == LIGHTS_ALL_ON) ? String("1111111111111111").substring(0, DEFINED_OUTPUTS) : String(""));
+    UpdateLights((mode == LIGHTS_DEFAULT) ? BitsString(defaultBits) : String(""));
   }
 }
 // once a second: change the lights when the mode changes (window opens/closes, pattern period
@@ -774,7 +841,7 @@ void TakeManualRequests()
   #endif
   EnterLightsMode(LIGHTS_MANUAL);
 }
-// OLED line 1: "HH:MM PAT 17:00-23:00" (PAT / ALL on / OFF, NOW = play now, MAN = manual) once the clock is set, the setup
+// OLED line 1: "HH:MM PAT 17:00-23:00" (PAT / DEF = default / OFF, NOW = play now, MAN = manual) once the clock is set, the setup
 // address until then
 void ShowScheduleStatus()
 {
@@ -788,7 +855,7 @@ void ShowScheduleStatus()
     struct tm tmNow;
     localtime_r(&now, &tmNow);
     const char *modeStr = playNowActive ? "NOW" : (lightsMode == LIGHTS_MANUAL) ? "MAN" :
-      ((lightsMode == LIGHTS_PATTERN) ? "PAT" : ((lightsMode == LIGHTS_ALL_ON) ? "ALL" : "OFF"));
+      ((lightsMode == LIGHTS_PATTERN) ? "PAT" : ((lightsMode == LIGHTS_DEFAULT) ? "DEF" : "OFF"));
     if(displayStartMin == displayEndMin)
     {
       sprintf(tmpStr, "%02d:%02d %s all day", tmNow.tm_hour, tmNow.tm_min, modeStr);
@@ -858,7 +925,7 @@ input,button{font-size:1.2em}
 <p>Lights: <b id="state">{{STATE}}</b></p>
 <p><button type="button" id="playnow">Play pattern now</button> <button type="button" id="stopnow">Stop</button></p>
 <p class="note">Plays the pattern through once from the start, then goes back to what the
-schedule says (all on, off, or the pattern). Stop ends it early and goes back to the schedule.</p>
+schedule says (the default lights, off, or the pattern). Stop ends it early and goes back to the schedule.</p>
 <h3>Lights</h3>
 <div class="lights" id="lights">{{BUTTONS}}</div>
 <p><button type="button" id="resume">Resume schedule</button></p>
@@ -873,8 +940,8 @@ schedule waits, until you press Resume schedule or Play pattern now.</p>
 <p><button type="submit">Save</button></p>
 </form>
 <p class="note">Inside the display window the pattern plays for the first {{RUN}} minutes of every
-{{CYCLE}} (on the clock: :00, :15, ...) and all lights are on the rest of the time; outside it all
-lights are off. Same start and end time = all day. A start later than the end runs
+{{CYCLE}} (on the clock: :00, :15, ...) and the pattern file's default lights are on the rest of the
+time (all lights if the file has no default); outside it all lights are off. Same start and end time = all day. A start later than the end runs
 overnight (e.g. 17:00 to 01:00). The controller clock is set from this device's time when this
 page opens; it is lost when power is removed, so open this page again after a power cut or a
 daylight saving change.</p>
@@ -887,6 +954,7 @@ daylight saving change.</p>
 <p id="upmsg"></p>
 <p class="note">One step per line: 16 characters of 0/1 (first = port 1, 1 = on) then the step's
 time in ms, e.g. <code>1000000000000001 500</code>. Blank lines and anything after # are ignored.
+After a <code>[default]</code> line, one line of 16 characters with no time sets the default lights.
 A file with an error is rejected and the current pattern keeps playing.</p>
 <p><a href="/pattern.txt">Download current pattern file</a></p>
 <p><a href="/update">Firmware update</a></p>
@@ -962,7 +1030,7 @@ String LightsStateString()
   {
     return "off (outside display window)";
   }
-  String state = (lightsMode == LIGHTS_PATTERN) ? "pattern" : "all on";
+  String state = (lightsMode == LIGHTS_PATTERN) ? "pattern" : "default lights";
   char buf[40];   // not tmpStr - this runs in the web server's task, loop() uses tmpStr
   snprintf(buf, sizeof(buf), " (pattern %d of every %d min", PATTERN_RUN_MIN, PATTERN_CYCLE_MIN);
   state += buf;
@@ -1125,7 +1193,9 @@ void Setup_WebPages()
     }
     std::vector<PatternStep> *steps = new std::vector<PatternStep>();
     String err;
-    if(!ParsePattern(patternUpload, *steps, err))
+    uint16_t fileDefault;
+    bool hasDefault;
+    if(!ParsePattern(patternUpload, *steps, fileDefault, hasDefault, err))
     {
       delete steps;
       patternUpload = String();
@@ -1144,9 +1214,12 @@ void Setup_WebPages()
     // play it either way - if it couldn't be saved it's lost at the next restart
     patternStepCount = steps->size();
     patternFromFile = true;
+    patternHasDefault = hasDefault;
+    defaultBitsShown = fileDefault;
     portENTER_CRITICAL(&patternMux);
     std::vector<PatternStep> *old = pendingPattern;
     pendingPattern = steps;
+    pendingDefaultBits = fileDefault;
     portEXIT_CRITICAL(&patternMux);
     delete old;   // an earlier upload loop() hadn't taken yet
     #ifdef DEBUG_VERBOSE
@@ -1185,9 +1258,20 @@ String PatternInfoString()
 {
   if(!patternFromFile)
   {
-    return "built-in pattern1, " + String((unsigned)patternStepCount) + " steps (no file uploaded)";
+    return "built-in pattern1, " + String((unsigned)patternStepCount) + " steps (no file uploaded), default all on";
   }
-  return String((unsigned)patternStepCount) + " steps from the uploaded file";
+  String info = String((unsigned)patternStepCount) + " steps from the uploaded file, default ";
+  if(!patternHasDefault)
+  {
+    return info + "all on (no [default] in the file)";
+  }
+  uint16_t bits = defaultBitsShown;
+  int onCount = 0;
+  for(int idx = 0; idx < DEFINED_OUTPUTS; idx++)
+  {
+    onCount += (bits >> idx) & 1;
+  }
+  return info + BitsString(bits) + " (" + String(onCount) + " on)";
 }
 // ElegantOTA serves /update - everything else redirects to the setup page
 void OTA_Setup()

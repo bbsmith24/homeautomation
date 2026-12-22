@@ -1,180 +1,201 @@
 {
   "Version": 1,
-  "LengthMs": 60000,
+  "LengthMs": 30000,
   "Controllers": [
     {
       "Name": "Controller 1",
       "Lights": [
         {
-          "Name": "Lights 01",
-          "Bars": []
-        },
-        {
-          "Name": "Wreath",
+          "Name": "Bushes",
+          "Port": 1,
           "Bars": [
             {
-              "StartMs": 1000,
-              "EndMs": 1100
+              "StartMs": 500,
+              "EndMs": 600
             },
             {
-              "StartMs": 1500,
+              "StartMs": 700,
+              "EndMs": 1300
+            },
+            {
+              "StartMs": 1400,
+              "EndMs": 1500
+            },
+            {
+              "StartMs": 1600,
               "EndMs": 1700
             },
             {
               "StartMs": 1800,
-              "EndMs": 1900
-            },
-            {
-              "StartMs": 2000,
-              "EndMs": 2400
-            },
-            {
-              "StartMs": 2700,
-              "EndMs": 2800
-            },
-            {
-              "StartMs": 2900,
-              "EndMs": 3100
-            },
-            {
-              "StartMs": 3200,
-              "EndMs": 3300
-            },
-            {
-              "StartMs": 3500,
-              "EndMs": 4200
-            },
-            {
-              "StartMs": 4800,
-              "EndMs": 60000
+              "EndMs": 30000
             }
-          ]
+          ],
+          "Default": true
+        },
+        {
+          "Name": "Bushes to wreath",
+          "Port": 6,
+          "Bars": [
+            {
+              "StartMs": 3000,
+              "EndMs": 5500
+            }
+          ],
+          "Default": false
+        },
+        {
+          "Name": "Wreath",
+          "Port": 2,
+          "Bars": [
+            {
+              "StartMs": 5300,
+              "EndMs": 30000
+            }
+          ],
+          "Default": true
         },
         {
           "Name": "Wreath to Porch tree",
+          "Port": 3,
           "Bars": [
             {
-              "StartMs": 5600,
-              "EndMs": 6100
+              "StartMs": 7500,
+              "EndMs": 10000
             }
-          ]
+          ],
+          "Default": false
         },
         {
           "Name": "Porch tree",
+          "Port": 4,
           "Bars": [
             {
-              "StartMs": 6000,
-              "EndMs": 60000
+              "StartMs": 9800,
+              "EndMs": 30000
             }
-          ]
+          ],
+          "Default": true
         },
         {
           "Name": "Porch tree to Pine",
+          "Port": 5,
           "Bars": [
             {
-              "StartMs": 12400,
-              "EndMs": 12900
+              "StartMs": 12000,
+              "EndMs": 14500
             }
-          ]
+          ],
+          "Default": false
         },
         {
           "Name": "Pine",
+          "Port": 7,
           "Bars": [
             {
-              "StartMs": 12800,
-              "EndMs": 60000
+              "StartMs": 14300,
+              "EndMs": 30000
             }
-          ]
+          ],
+          "Default": true
         },
         {
-          "Name": "Pine to Flag",
+          "Name": "Pin to Norway",
+          "Port": 14,
           "Bars": [
             {
-              "StartMs": 23600,
-              "EndMs": 24100
+              "StartMs": 16500,
+              "EndMs": 19000
             }
-          ]
+          ],
+          "Default": false
         },
         {
           "Name": "Flag Red",
+          "Port": 8,
           "Bars": [
             {
-              "StartMs": 24000,
-              "EndMs": 60000
+              "StartMs": 4000,
+              "EndMs": 30000
             }
-          ]
+          ],
+          "Default": true
         },
         {
           "Name": "Flag White",
+          "Port": 16,
           "Bars": [
             {
-              "StartMs": 27100,
-              "EndMs": 60000
+              "StartMs": 6000,
+              "EndMs": 30000
             }
-          ]
+          ],
+          "Default": true
         },
         {
           "Name": "Flag Blue",
+          "Port": 15,
           "Bars": [
             {
-              "StartMs": 30100,
-              "EndMs": 60000
+              "StartMs": 8000,
+              "EndMs": 30000
             }
-          ]
-        },
-        {
-          "Name": "Flag to Norway",
-          "Bars": [
-            {
-              "StartMs": 38100,
-              "EndMs": 38600
-            }
-          ]
+          ],
+          "Default": true
         },
         {
           "Name": "Norway",
+          "Port": 13,
           "Bars": [
             {
-              "StartMs": 38500,
-              "EndMs": 60000
+              "StartMs": 18800,
+              "EndMs": 30000
             }
-          ]
+          ],
+          "Default": true
         },
         {
           "Name": "Norway to Maple",
+          "Port": 12,
           "Bars": [
             {
-              "StartMs": 45600,
-              "EndMs": 46100
+              "StartMs": 21000,
+              "EndMs": 23500
             }
-          ]
+          ],
+          "Default": false
         },
         {
           "Name": "Maple",
+          "Port": 11,
           "Bars": [
             {
-              "StartMs": 46000,
-              "EndMs": 60000
+              "StartMs": 23400,
+              "EndMs": 30000
             }
-          ]
+          ],
+          "Default": true
         },
         {
           "Name": "Maple to Driveway tree",
+          "Port": 10,
           "Bars": [
             {
-              "StartMs": 52000,
-              "EndMs": 52500
+              "StartMs": 25500,
+              "EndMs": 28000
             }
-          ]
+          ],
+          "Default": false
         },
         {
           "Name": "Driveway Tree",
+          "Port": 9,
           "Bars": [
             {
-              "StartMs": 52400,
-              "EndMs": 60000
+              "StartMs": 27800,
+              "EndMs": 30000
             }
-          ]
+          ],
+          "Default": true
         }
       ]
     }

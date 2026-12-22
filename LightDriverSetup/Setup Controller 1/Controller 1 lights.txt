@@ -1,18 +1,18 @@
 Controller 1 - lights by port
 
- 1. Lights 01
+ 1. Bushes
  2. Wreath
  3. Wreath to Porch tree
  4. Porch tree
  5. Porch tree to Pine
- 6. Pine
- 7. Pine to Flag
+ 6. Bushes to wreath
+ 7. Pine
  8. Flag Red
- 9. Flag White
-10. Flag Blue
-11. Flag to Norway
-12. Norway
-13. Norway to Maple
-14. Maple
-15. Maple to Driveway tree
-16. Driveway Tree
+ 9. Driveway Tree
+10. Maple to Driveway tree
+11. Maple
+12. Norway to Maple
+13. Norway
+14. Pin to Norway
+15. Flag Blue
+16. Flag White

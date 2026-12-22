@@ -13,7 +13,7 @@
 #include <sys/time.h>
 
 // firmware version shown on the display at startup - bump when releasing
-#define FW_VERSION "1.4.1"
+#define FW_VERSION "1.5.0"
 #define DEVICE_NAME "LightDriverCode"
 
 // ----- clock and display schedule -----
@@ -37,11 +37,13 @@ volatile bool statusDirty = true;       // web handler changed clock/schedule - 
 // LIGHTS_MANUAL - a light's button on the setup page was pressed: the lights hold what the buttons
 // set (starting from what was on at the time) and the schedule waits until "Resume schedule" or
 // "Play pattern now" is pressed
-enum LightsMode { LIGHTS_OFF, LIGHTS_PATTERN, LIGHTS_ALL_ON, LIGHTS_MANUAL };
+// LIGHTS_DEFAULT - inside the window when the pattern isn't playing: the pattern file's default
+// lights (defaultBits, all on if the file has no [default] section)
+enum LightsMode { LIGHTS_OFF, LIGHTS_PATTERN, LIGHTS_DEFAULT, LIGHTS_MANUAL };
 volatile LightsMode lightsMode = LIGHTS_PATTERN; // what loop() is doing now - set by CheckSchedule()
 // "Play pattern now" on the setup page: the web handler sets playNowRequested, loop() plays the
 // pattern through once from step 0 (even outside the display window) then goes back to whatever
-// the schedule says (all on / off / pattern)
+// the schedule says (default / off / pattern)
 volatile bool playNowRequested = false;
 volatile bool playNowActive = false;
 volatile bool stopNowRequested = false;  // "Stop" - end a play now run early, back to the schedule
@@ -84,7 +86,8 @@ struct PatternStep
 };
 // built-in default - played until a pattern file is uploaded on the setup page (or if the
 // saved file can't be read). An upload replaces it; patterns/pattern1.txt is the same steps
-// one light at a time: all off, port 16 up to port 1, then back down - loops to all off
+// one light at a time: all off, port 16 up to port 1, then back down - loops to all off.
+// The pattern file can also have a default section - see defaultBits below
 const PatternStep pattern1[] =
 {
 //  port 1 ... port 16    ms
@@ -129,6 +132,14 @@ const PatternStep pattern1[] =
 #define MAX_STEP_MS 3600000UL            // one hour
 std::vector<PatternStep> pattern;        // steps being played - only loop() touches it
 std::vector<PatternStep> *pendingPattern = nullptr;   // new steps from an upload, swapped in by loop()
+// default lights - shown inside the display window whenever the pattern isn't playing. From the
+// pattern file's default section: a "[default]" line, then one line of 16 characters of 0/1 with
+// no time ("[pattern]" goes before the steps). No default section (or the built-in pattern1) = all on
+#define DEFAULT_ALL_ON 0xFFFF
+uint16_t defaultBits = DEFAULT_ALL_ON;            // what loop() shows - only loop() touches it
+uint16_t pendingDefaultBits = DEFAULT_ALL_ON;     // with pendingPattern, under patternMux
+volatile bool patternHasDefault = false;          // for the setup page: the file had a default section
+volatile uint16_t defaultBitsShown = DEFAULT_ALL_ON;   // for the setup page
 portMUX_TYPE patternMux = portMUX_INITIALIZER_UNLOCKED;
 volatile size_t patternStepCount = 0;    // for the setup page (runs in the web server's task)
 volatile bool patternFromFile = false;   // false = built-in pattern1[]

@@ -17,7 +17,13 @@ public sealed class Bar
 public sealed class Light
 {
     public string Name { get; set; } = "";
+    // the controller output it drives, 1-16. Fixed to the light: dragging rows to reorder them
+    // changes only where it shows. 0 (files from before this existed) = its place in the list
+    public int Port { get; set; }
     public List<Bar> Bars { get; set; } = new();
+    // on in the default pattern - what the controller shows whenever the pattern isn't playing.
+    // True unless unticked, so files from before this existed keep the old "all on" between patterns
+    public bool Default { get; set; } = true;
 
     public bool IsOnAt(int ms) => Bars.Any(b => b.StartMs <= ms && ms < b.EndMs);
 
@@ -28,6 +34,7 @@ public sealed class Light
 public sealed class LightController
 {
     public string Name { get; set; } = "";
+    // in display order - Light.Port says which output each one is
     public List<Light> Lights { get; set; } = new();
 
     public static LightController Create(string name)
@@ -35,9 +42,34 @@ public sealed class LightController
         var controller = new LightController { Name = name };
         for (int idx = 0; idx < PatternFile.Ports; idx++)
         {
-            controller.Lights.Add(new Light { Name = $"Light {idx + 1}" });
+            controller.Lights.Add(new Light { Name = $"Light {idx + 1}", Port = idx + 1 });
         }
         return controller;
+    }
+
+    // the light on output portIndex (0 = port 1)
+    public Light ByPort(int portIndex) => Lights.First(l => l.Port == portIndex + 1);
+
+    // make the ports 1-16 each used once: lights with a missing or repeated port get the free
+    // ones in list order (so an old file keeps port = place in the list)
+    public void FixPorts()
+    {
+        var used = new HashSet<int>();
+        var needPort = new List<Light>();
+        foreach (var light in Lights)
+        {
+            if (light.Port >= 1 && light.Port <= PatternFile.Ports && used.Add(light.Port))
+            {
+                continue;
+            }
+            needPort.Add(light);
+        }
+        var free = Enumerable.Range(1, PatternFile.Ports).Where(p => !used.Contains(p)).GetEnumerator();
+        foreach (var light in needPort)
+        {
+            free.MoveNext();
+            light.Port = free.Current;
+        }
     }
 }
 
@@ -78,7 +110,7 @@ public sealed class Project
         ClipBars();
     }
 
-    // repair anything a hand-edited or older file could hold: 16 lights per controller, bars
+    // repair anything a hand-edited or older file could hold: 16 lights per controller on ports 1-16, bars
     // sorted with no overlaps, nothing past the end of the sequence
     public void Normalize()
     {
@@ -101,6 +133,7 @@ public sealed class Project
             {
                 controller.Lights.RemoveRange(PatternFile.Ports, controller.Lights.Count - PatternFile.Ports);
             }
+            controller.FixPorts();
             foreach (var light in controller.Lights)
             {
                 light.Name ??= "";

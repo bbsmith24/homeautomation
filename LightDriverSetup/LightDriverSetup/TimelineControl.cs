@@ -5,8 +5,10 @@ namespace LightDriverSetup;
 
 // The sequence editor: one row per light, grouped under its controller, time across in 100 ms
 // steps. Drag along an empty part of a row to add an on-time, drag a bar to move it (up or down
-// onto another light too, on any controller), drag either end to change its length. Double-click
-// a name to rename it; right-click for more.
+// onto another light too, on any controller), drag either end to change its length. Drag a name up
+// or down to reorder the rows of its controller - each light keeps its port. Double-click a name to
+// rename it; right-click for more. The checkbox in front of each name puts that light in the
+// default pattern - what the controller shows whenever the pattern isn't playing.
 internal sealed class TimelineControl : Control
 {
     // sizes at 96 dpi
@@ -31,7 +33,7 @@ internal sealed class TimelineControl : Control
 
     private sealed record Row(RowKind Kind, int Controller, int Light, int Top, int Height);
 
-    private enum DragMode { None, Create, Move, ResizeStart, ResizeEnd }
+    private enum DragMode { None, Create, Move, ResizeStart, ResizeEnd, Reorder }
 
     private readonly HScrollBar hScroll = new() { Dock = DockStyle.Bottom };
     private readonly VScrollBar vScroll = new() { Dock = DockStyle.Right };
@@ -174,6 +176,14 @@ internal sealed class TimelineControl : Control
 
     private int S(int value) => (int)Math.Round(value * DeviceDpi / 96.0);
     private int NameWidth => S(NameWidthBase);
+    // the default-pattern checkbox column, at the left of the names
+    private int CheckAreaRight => S(20);
+
+    private Rectangle CheckBoxRect(int rowY, int rowHeight)
+    {
+        int size = S(13);
+        return new Rectangle(S(4), rowY + (rowHeight - size) / 2, size, size);
+    }
     private int RulerHeight => S(RulerHeightBase);
     private int ViewRight => ClientSize.Width - vScroll.Width;
     private int ViewBottom => ClientSize.Height - hScroll.Height;
@@ -409,7 +419,7 @@ internal sealed class TimelineControl : Control
     {
         var light = LightOf(row);
         string? name = Prompt.Show(FindForm(), "Rename light",
-            $"Name for port {row.Light + 1} of {project.Controllers[row.Controller].Name}:", light.Name);
+            $"Name for port {light.Port} of {project.Controllers[row.Controller].Name}:", light.Name);
         if (!string.IsNullOrWhiteSpace(name))
         {
             Change(() => light.Name = name.Trim());
@@ -449,6 +459,26 @@ internal sealed class TimelineControl : Control
             return;
         }
         CurrentController = row.Controller;
+        if (e.Button == MouseButtons.Left && row.Kind == RowKind.Light && e.X < CheckAreaRight)
+        {
+            var toggled = LightOf(row);
+            Change(() => toggled.Default = !toggled.Default);
+            return;
+        }
+        if (e.Button == MouseButtons.Left && row.Kind == RowKind.Light && e.X < NameWidth)
+        {
+            // drag the name to reorder (a click or double-click without moving changes nothing)
+            drag = DragMode.Reorder;
+            dragLight = LightOf(row);
+            dragController = row.Controller;
+            dragBar = null;
+            dragBefore = project.ToJson();
+            dragMouse = e.Location;
+            Capture = true;
+            autoScroll.Start();
+            Invalidate();
+            return;
+        }
         if (e.Button != MouseButtons.Left || row.Kind != RowKind.Light || e.X < NameWidth)
         {
             return;
@@ -503,7 +533,7 @@ internal sealed class TimelineControl : Control
         {
             EndDrag(commit: true);   // the button came up somewhere we didn't see
         }
-        if (drag != DragMode.None && dragBar != null)
+        if (drag != DragMode.None && (dragBar != null || drag == DragMode.Reorder))
         {
             dragMouse = e.Location;
             DragTo(e.X, e.Y);
@@ -514,6 +544,11 @@ internal sealed class TimelineControl : Control
 
     private void DragTo(int x, int y)
     {
+        if (drag == DragMode.Reorder)
+        {
+            ReorderTo(y);
+            return;
+        }
         var bar = dragBar!;
         double ms = XToMs(x);
         if (drag == DragMode.Move)
@@ -574,11 +609,35 @@ internal sealed class TimelineControl : Control
         CurrentController = row.Controller;
     }
 
+    // while dragging a name: move its light to the row under the mouse. Rows stay within the
+    // light's own controller (above it = first, below it = last) and the light keeps its port
+    private void ReorderTo(int y)
+    {
+        var row = RowAt(Math.Clamp(y, RulerHeight, ViewBottom - 1));
+        if (row == null || dragLight == null)
+        {
+            return;
+        }
+        var lights = project.Controllers[dragController].Lights;
+        int target = row.Controller < dragController ? 0
+                   : row.Controller > dragController ? lights.Count - 1
+                   : row.Kind == RowKind.Group ? 0
+                   : row.Light;
+        int from = lights.IndexOf(dragLight);
+        if (from >= 0 && target != from)
+        {
+            lights.RemoveAt(from);
+            lights.Insert(target, dragLight);
+            RebuildRows();
+        }
+        HoverText?.Invoke($"{project.Controllers[dragController].Name} / {dragLight.Name} (port {dragLight.Port})   row {target + 1}");
+    }
+
     // while dragging with the mouse held past an edge, scroll that way - faster the further past
     // it is - and keep the dragged bar under the mouse
     private void AutoScrollTick()
     {
-        if (drag == DragMode.None || dragBar == null)
+        if (drag == DragMode.None || (dragBar == null && drag != DragMode.Reorder))
         {
             autoScroll.Stop();
             return;
@@ -590,7 +649,11 @@ internal sealed class TimelineControl : Control
         }
         int margin = S(8);
         int dx = 0, dy = 0;
-        if (dragMouse.X < NameWidth + margin)
+        if (drag == DragMode.Reorder)
+        {
+            // rows only - no sideways scroll
+        }
+        else if (dragMouse.X < NameWidth + margin)
         {
             dx = dragMouse.X - (NameWidth + margin);
         }
@@ -598,8 +661,8 @@ internal sealed class TimelineControl : Control
         {
             dx = dragMouse.X - (ViewRight - margin);
         }
-        // only a bar move can change rows, so only it scrolls up and down
-        if (drag == DragMode.Move)
+        // only a bar move or a name drag can change rows, so only they scroll up and down
+        if (drag == DragMode.Move || drag == DragMode.Reorder)
         {
             if (dragMouse.Y < RulerHeight + margin)
             {
@@ -648,9 +711,16 @@ internal sealed class TimelineControl : Control
                        (bar != null ? $"   {BarText(bar)}" : "");
             }
         }
+        else if (row != null && row.Kind == RowKind.Light && p.X < CheckAreaRight)
+        {
+            cursor = Cursors.Hand;
+            text = $"{LightOf(row).Name}: " + (LightOf(row).Default ? "on" : "off") +
+                   " in the default pattern (shown whenever the pattern isn't playing) - click to change";
+        }
         else if (row != null && row.Kind == RowKind.Light && p.X < NameWidth)
         {
-            text = "Double-click to rename the light";
+            cursor = Cursors.SizeNS;
+            text = $"Port {LightOf(row).Port} - drag up or down to reorder (the port stays the same), double-click to rename";
         }
         else if (row != null && row.Kind == RowKind.Group)
         {
@@ -695,8 +765,10 @@ internal sealed class TimelineControl : Control
         {
             RenameControllerRequested?.Invoke(row.Controller);
         }
-        else if (e.X < NameWidth)
+        else if (e.X >= CheckAreaRight && e.X < NameWidth)
         {
+            // the second press started a name drag - end it first (nothing has moved)
+            EndDrag(commit: true);
             RenameLight(row);
         }
     }
@@ -838,7 +910,7 @@ internal sealed class TimelineControl : Control
                 continue;
             }
             g.DrawLine(rowPen, nameW, y + row.Height - 1, right, y + row.Height - 1);
-            Color color = Palette[row.Light % Palette.Length];
+            Color color = Palette[(LightOf(row).Port - 1) % Palette.Length];
             using var fill = new SolidBrush(color);
             using var edgePen = new Pen(ControlPaint.Dark(color));
             using var selectedPen = new Pen(Color.Black, S(2));
@@ -887,7 +959,7 @@ internal sealed class TimelineControl : Control
             else
             {
                 var light = LightOf(row);
-                Color color = Palette[row.Light % Palette.Length];
+                Color color = Palette[(light.Port - 1) % Palette.Length];
                 bool lit = playheadMs is int ph && light.IsOnAt(ph);
                 using var fill = new SolidBrush(color);
                 if (lit)
@@ -898,11 +970,18 @@ internal sealed class TimelineControl : Control
                 {
                     g.FillRectangle(altBrush, rect);
                 }
-                g.FillRectangle(fill, S(6), y + S(6), S(10), row.Height - S(12));
-                g.DrawRectangle(lit ? Pens.Black : Pens.Gray, S(6), y + S(6), S(10), row.Height - S(12));
-                TextRenderer.DrawText(g, $"{row.Light + 1}.  {light.Name}", Font,
-                    new Rectangle(S(22), y, nameW - S(26), row.Height), lit ? TextColorFor(color) : Color.Black, LeftFlags);
+                ControlPaint.DrawCheckBox(g, CheckBoxRect(y, row.Height),
+                    ButtonState.Flat | (light.Default ? ButtonState.Checked : ButtonState.Normal));
+                g.FillRectangle(fill, S(24), y + S(6), S(10), row.Height - S(12));
+                g.DrawRectangle(lit ? Pens.Black : Pens.Gray, S(24), y + S(6), S(10), row.Height - S(12));
+                TextRenderer.DrawText(g, $"{light.Port}.  {light.Name}", Font,
+                    new Rectangle(S(40), y, nameW - S(44), row.Height), lit ? TextColorFor(color) : Color.Black, LeftFlags);
                 g.DrawLine(rowPen, 0, y + row.Height - 1, nameW, y + row.Height - 1);
+                if (drag == DragMode.Reorder && ReferenceEquals(light, dragLight))
+                {
+                    using var dragPen = new Pen(Color.Black, S(2));
+                    g.DrawRectangle(dragPen, S(1), y + S(1), nameW - S(3), row.Height - S(3));
+                }
             }
         }
         g.ResetClip();
