@@ -7,7 +7,7 @@ ESP32 firmware for my MQTT home-automation devices, built with PlatformIO in VS 
 | `GarageDoor_V4` | DFRobot FireBeetle ESP32 (`firebeetle32`) | Garage door opener button and open/closed sensing. See [GarageDoor_V4/README.md](GarageDoor_V4/README.md) |
 | `StairLights_V5` | DFRobot FireBeetle ESP32 (`firebeetle32`) | WS2812 stair lighting: a solid colour or stored patterns, picked over MQTT. See [StairLights_V5/README.md](StairLights_V5/README.md) |
 | `SumpMonitor_V5` | ESP32 DOIT DevKit V1 | Sump pit float switches, pump cycle times. See [SumpMonitor_V5/README.md](SumpMonitor_V5/README.md) |
-| `SlidingDoorLock` | DFRobot FireBeetle ESP32 (`firebeetle32`) | Battery powered (4 AA) servo lock: LOCK/UNLOCK over MQTT, battery voltage |
+| `SlidingDoorLock` | DFRobot FireBeetle ESP32 (`firebeetle32`) | Battery powered (4 AA) servo lock: LOCK/UNLOCK over MQTT, battery voltage. See [SlidingDoorLock/README.md](SlidingDoorLock/README.md) |
 | `ChristmasLights` | ESP32 DOIT DevKit V1 | 16 light channels switched through an SX1509 I/O expander (I2C), set over MQTT. See [ChristmasLights/README.md](ChristmasLights/README.md) |
 | `MQTT_Minimal` | ESP32 DOIT DevKit V1 | Starting point for new devices: the framework with no sensors |
 | `LightDriverCode` | ESP32 DOIT DevKit V1 | Standalone ChristmasLights (no MQTT): 16 SX1509 light channels play a stored pattern on a schedule, set up on its own access point at `192.168.42.99`. See [LightDriverCode/README.md](LightDriverCode/README.md) |
