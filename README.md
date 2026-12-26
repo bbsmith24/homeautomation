@@ -27,6 +27,12 @@ All the firmware projects share the same MQTT_Minimal framework (`include/MQTT_M
 1. Copy `include/secrets.example.h` to `include/secrets.h` in the project and fill in your WiFi and MQTT settings. `secrets.h` is git-ignored.
 2. Open the project folder in VS Code with the PlatformIO extension, or run `pio run -d <project>`; `pio run -d <project> -t upload` to flash.
 
+### OTA image
+
+Each firmware project's `copy_ota.py` (hooked in by `extra_scripts = post:copy_ota.py` in `platformio.ini`) copies the built firmware to `<project>/ota/firmware.bin` after every build. To update a controller over WiFi, open `http://<device-ip>/update` (LightDriverCode: `http://192.168.42.99/update` on its own access point), pick **Firmware**, and upload that file. `ota/` is git-ignored.
+
+The copy only runs when PlatformIO actually rebuilds the firmware; a build with nothing changed leaves the existing `ota/firmware.bin` as it was.
+
 ### Low power (SlidingDoorLock)
 
 `SlidingDoorLock` defines `LOW_POWER`: the CPU light sleeps whenever it is idle and WiFi dozes between beacons while staying connected, so commands still arrive within about a second. The prebuilt Arduino core has power management turned off, so this project builds Arduino as an ESP-IDF component (`framework = arduino, espidf`) with the settings in `sdkconfig.defaults`. `components/esp_littlefs` (a git submodule - clone with `--recursive`, or run `git submodule update --init --recursive`) supplies LittleFS. The first build compiles ESP-IDF and takes a few minutes.
