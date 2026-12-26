@@ -13,8 +13,7 @@ ESP32 firmware for my MQTT home-automation devices, built with PlatformIO in VS 
 | `LightDriverCode` | ESP32 DOIT DevKit V1 | Standalone ChristmasLights (no MQTT): 16 SX1509 light channels play a stored pattern on a schedule, set up on its own access point at `192.168.42.99` |
 | `LightDriverSetup` | Windows app (.NET 10) | Timeline editor that makes LightDriverCode's pattern file |
 | `StairLightsSetup` | Windows app (.NET 10) | Timeline editor that makes StairLights_V5's pattern setup file (colour, brightness and time per light) |
-
-`openHAB/` holds the openHAB things, items, rules and sitemaps for these controllers (so far the stair lights). See [openHAB/README.md](openHAB/README.md).
+| `openHAB` | openHABian Raspberry Pi | openHAB things, items, rules and sitemaps for these controllers (so far the stair lights). See [openHAB/README.md](openHAB/README.md) |
 
 `LightDriverMQTT` is not firmware: it's a Windows Forms test app (.NET 10, Visual Studio) that sends ChristmasLights commands. See [ChristmasLights and LightDriverMQTT](#christmaslights-and-lightdrivermqtt).
 
