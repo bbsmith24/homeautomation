@@ -11,6 +11,8 @@ ESP32 firmware for my MQTT home-automation devices, built with PlatformIO in VS 
 | `ChristmasLights` | ESP32 DOIT DevKit V1 | 16 light channels switched through an SX1509 I/O expander (I2C), set over MQTT |
 | `MQTT_Minimal` | ESP32 DOIT DevKit V1 | Starting point for new devices: the framework with no sensors |
 
+`openHAB/` holds the openHAB things, items, rules and sitemaps for these controllers (so far the stair lights). See [openHAB/README.md](openHAB/README.md).
+
 `LightDriverMQTT` is not firmware: it's a Windows Forms test app (.NET 10, Visual Studio) that sends ChristmasLights commands. See [ChristmasLights and LightDriverMQTT](#christmaslights-and-lightdrivermqtt).
 
 All the firmware projects share the same MQTT_Minimal framework (`include/MQTT_Minimal.h` and the WiFi/MQTT/setup code in `src/main.cpp`):

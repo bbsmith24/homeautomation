@@ -13,6 +13,7 @@
 !/LightDriverCode/
 !/LightDriverSetup/
 !/StairLightsSetup/
+!/openHAB/
 
 # local credentials (each project's include/secrets.h - see include/secrets.example.h)
 secrets.h

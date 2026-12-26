@@ -38,7 +38,6 @@ internal sealed class MainForm : Form
         CheckOnClick = true,
         ToolTipText = "Static pattern: the colours at 0.0 s stay on until openHAB picks another pattern",
     };
-    private ToolStripMenuItem staticItem = null!;
     private readonly ToolStripLabel currentLabel = new();
     private readonly ToolStripStatusLabel hoverLabel = new() { Spring = true, TextAlign = ContentAlignment.MiddleLeft };
     private readonly ToolStripStatusLabel stepsLabel = new();
@@ -85,6 +84,7 @@ internal sealed class MainForm : Form
         timeline.RenamePatternRequested += RenamePattern;
         timeline.RemovePatternRequested += RemovePattern;
         timeline.DuplicatePatternRequested += DuplicatePattern;
+        timeline.StaticToggleRequested += index => SetStatic(index, !project.Patterns[index].Static);
         timeline.SelectedBarChanged += bar =>
         {
             // a clicked bar's colour becomes the toolbar's (and the colour for new on-times)
@@ -147,8 +147,6 @@ internal sealed class MainForm : Form
         patterns.DropDownItems.Add(Item("&Duplicate current pattern", Keys.Control | Keys.D, (_, _) => DuplicatePattern(timeline.CurrentPattern)));
         patterns.DropDownItems.Add(Item("&Rename current pattern…", Keys.F2, (_, _) => RenamePattern(timeline.CurrentPattern)));
         patterns.DropDownItems.Add(Item("Re&move current pattern", Keys.None, (_, _) => RemovePattern(timeline.CurrentPattern)));
-        staticItem = Item("&Static (holds the colours at 0.0 s)", Keys.None, (_, _) => SetStatic(!project.Patterns[timeline.CurrentPattern].Static));
-        patterns.DropDownItems.Add(staticItem);
         patterns.DropDownItems.Add(new ToolStripSeparator());
         patterns.DropDownItems.Add(Item("Move &up", Keys.None, (_, _) => MovePattern(-1)));
         patterns.DropDownItems.Add(Item("Move do&wn", Keys.None, (_, _) => MovePattern(1)));
@@ -312,7 +310,6 @@ internal sealed class MainForm : Form
         int steps = PatternFile.BuildSteps(pattern).Count;
         currentLabel.Text = $"Current pattern: {index + 1}. {pattern.Name}   (openHAB: {index + 1})";
         staticButton.Checked = pattern.Static;
-        staticItem.Checked = pattern.Static;
         lengthBox.Enabled = !pattern.Static;
         string patternsText = $"{project.Patterns.Count} pattern{(project.Patterns.Count == 1 ? "" : "s")}";
         stepsLabel.Text = pattern.Static
@@ -324,9 +321,11 @@ internal sealed class MainForm : Form
     }
 
     // static on/off for the current pattern (undoable)
-    private void SetStatic(bool isStatic)
+    private void SetStatic(bool isStatic) => SetStatic(timeline.CurrentPattern, isStatic);
+
+    private void SetStatic(int index, bool isStatic)
     {
-        var pattern = project.Patterns[timeline.CurrentPattern];
+        var pattern = project.Patterns[index];
         if (pattern.Static == isStatic)
         {
             UpdateStatus();
@@ -692,7 +691,7 @@ internal sealed class MainForm : Form
             "• Click a bar to select it: the toolbar shows its colour, and changing the toolbar colour or brightness changes it.\n" +
             "• Double-click a bar to pick its colour; press Delete or right-click it to remove it.\n" +
             "• Double-click a light's or pattern's name to rename it.\n" +
-            "• Static (toolbar or Patterns menu): the colours at 0.0 s stay on until openHAB picks another pattern - nothing plays.\n" +
+            "• Static (the checkbox in a pattern's header, or the toolbar): the colours at 0.0 s stay on until openHAB picks another pattern - nothing plays.\n" +
             "• Ctrl+wheel zooms, Shift+wheel scrolls sideways.\n" +
             "• Play (F5) previews the current pattern: the names on the left show each light's colour.\n\n" +
             "File > Export setup file saves every pattern in one .txt. Upload it on the controller's Lights and patterns " +

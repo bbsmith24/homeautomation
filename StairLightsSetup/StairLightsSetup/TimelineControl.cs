@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Drawing.Drawing2D;
+using System.Windows.Forms.VisualStyles;
 
 namespace StairLightsSetup;
 
@@ -11,7 +12,7 @@ namespace StairLightsSetup;
 internal sealed class TimelineControl : Control
 {
     // sizes at 96 dpi
-    private const int NameWidthBase = 190;
+    private const int NameWidthBase = 240;   // pattern headers carry the Static checkbox too
     private const int RulerHeightBase = 30;
     private const int RowHeightBase = 24;
     private const int GroupHeightBase = 26;
@@ -56,6 +57,8 @@ internal sealed class TimelineControl : Control
     public event Action<int>? RenamePatternRequested;
     public event Action<int>? RemovePatternRequested;
     public event Action<int>? DuplicatePatternRequested;
+    // the Static checkbox in a pattern's header was clicked - the argument is the pattern index
+    public event Action<int>? StaticToggleRequested;
     // a bar was clicked (its colour should show in the toolbar), or null when none is selected
     public event Action<ColorBar?>? SelectedBarChanged;
 
@@ -488,6 +491,25 @@ internal sealed class TimelineControl : Control
     private string LightTitle(int pattern, int light) =>
         $"{project.Patterns[pattern].Name} / {light + 1}. {project.LightNames[light]}";
 
+    // the Static checkbox (and its label) at the left of a pattern's header row
+    private Rectangle StaticBoxRect(Row row)
+    {
+        int size = S(13);
+        return new Rectangle(S(6), RowY(row) + (row.Height - size) / 2, size, size);
+    }
+
+    private const string StaticLabel = "Static";
+
+    private Rectangle StaticHitRect(Row row)
+    {
+        var box = StaticBoxRect(row);
+        int labelW = TextRenderer.MeasureText(StaticLabel, Font).Width;
+        return new Rectangle(box.X - S(2), RowY(row), box.Width + S(4) + labelW, row.Height);
+    }
+
+    private bool OnStaticBox(Row? row, Point p) =>
+        row != null && row.Kind == RowKind.Group && p.X < NameWidth && StaticHitRect(row).Contains(p);
+
     protected override void OnMouseDown(MouseEventArgs e)
     {
         base.OnMouseDown(e);
@@ -498,6 +520,11 @@ internal sealed class TimelineControl : Control
             return;
         }
         CurrentPattern = row.Pattern;
+        if (e.Button == MouseButtons.Left && OnStaticBox(row, e.Location))
+        {
+            StaticToggleRequested?.Invoke(row.Pattern);
+            return;
+        }
         if (e.Button != MouseButtons.Left || row.Kind != RowKind.Light || e.X < NameWidth)
         {
             return;
@@ -701,6 +728,13 @@ internal sealed class TimelineControl : Control
         {
             text = $"Light {row.Light + 1} - double-click to rename it (the same name in every pattern)";
         }
+        else if (OnStaticBox(row, p))
+        {
+            cursor = Cursors.Hand;
+            text = project.Patterns[row!.Pattern].Static
+                ? $"Pattern {row.Pattern + 1} is static: the colours at 0.0 s stay on until openHAB picks another pattern. Click to make it play."
+                : $"Pattern {row.Pattern + 1} plays and repeats. Click to make it static (the colours at 0.0 s stay on).";
+        }
         else if (row != null && row.Kind == RowKind.Group)
         {
             text = $"Pattern {row.Pattern + 1} - double-click to rename it, right-click for more";
@@ -742,7 +776,11 @@ internal sealed class TimelineControl : Control
         }
         if (row.Kind == RowKind.Group)
         {
-            RenamePatternRequested?.Invoke(row.Pattern);
+            // a quick second click on the checkbox is just another toggle, not a rename
+            if (!OnStaticBox(row, e.Location))
+            {
+                RenamePatternRequested?.Invoke(row.Pattern);
+            }
         }
         else if (e.X < NameWidth)
         {
@@ -967,8 +1005,15 @@ internal sealed class TimelineControl : Control
             {
                 g.FillRectangle(row.Pattern == currentPattern ? currentGroupBrush : groupBrush, rect);
                 var pattern = project.Patterns[row.Pattern];
-                TextRenderer.DrawText(g, $"{row.Pattern + 1}. {pattern.Name}  ({(pattern.Static ? "static - colours at 0.0 s" : FormatTime(pattern.LengthMs))})", boldFont,
-                    new Rectangle(S(6), y, nameW - S(10), row.Height), Color.Black, LeftFlags);
+                var box = StaticBoxRect(row);
+                CheckBoxRenderer.DrawCheckBox(g, box.Location,
+                    pattern.Static ? CheckBoxState.CheckedNormal : CheckBoxState.UncheckedNormal);
+                var hit = StaticHitRect(row);
+                TextRenderer.DrawText(g, StaticLabel, Font,
+                    Rectangle.FromLTRB(box.Right + S(3), y, hit.Right, y + row.Height), Color.Black, LeftFlags);
+                int textX = hit.Right + S(8);
+                TextRenderer.DrawText(g, $"{row.Pattern + 1}. {pattern.Name}  ({(pattern.Static ? "colours at 0.0 s" : FormatTime(pattern.LengthMs))})", boldFont,
+                    new Rectangle(textX, y, Math.Max(0, nameW - textX - S(4)), row.Height), Color.Black, LeftFlags);
                 continue;
             }
             var light = LightOf(row);

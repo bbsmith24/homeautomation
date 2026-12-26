@@ -1,0 +1,17 @@
+// StairLights_V5 controller over MQTT.
+// (mqtt:broker:mosquitto) is the MQTT broker bridge - change it to your broker Thing's UID
+// (Settings > Things > the broker > UID).
+Thing mqtt:topic:stairlights "Stair lights" (mqtt:broker:mosquitto) {
+    Channels:
+        // solid colour (pattern 0): 0-100 % each, the controller maps them to 0-255
+        Type dimmer : red        "Red"          [ commandTopic="Stair_Lights/RedVal",     min=0, max=100, step=1 ]
+        Type dimmer : green      "Green"        [ commandTopic="Stair_Lights/GreenVal",   min=0, max=100, step=1 ]
+        Type dimmer : blue       "Blue"         [ commandTopic="Stair_Lights/BlueVal",    min=0, max=100, step=1 ]
+        Type dimmer : brightness "Brightness"   [ commandTopic="Stair_Lights/Brightness", min=0, max=100, step=1 ]
+        // 0 = solid colour, 1.. = pattern from the controller's setup file (a pattern name works too)
+        Type string : pattern    "Pattern"      [ commandTopic="Stair_Lights/Pattern" ]
+        // retained list from the controller: "0=Solid colour,1=Chase up,2=Hold amber"
+        Type string : patternList "Pattern list" [ stateTopic="Stair_Lights/PatternList" ]
+        Type string : lastUpdate "Last update"  [ stateTopic="Stair_Lights/LastUpdate" ]
+        Type string : bootTime   "Boot time"    [ stateTopic="Stair_Lights/BootTime" ]
+}

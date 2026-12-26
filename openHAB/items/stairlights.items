@@ -1,0 +1,16 @@
+// StairLights_V5 items - channels from things/stairlights.things
+Group  gStairLights            "Stair lights"                    <light>
+
+Dimmer StairLights_Red         "Red [%d %%]"          <colorlight> (gStairLights) { channel="mqtt:topic:stairlights:red" }
+Dimmer StairLights_Green       "Green [%d %%]"        <colorlight> (gStairLights) { channel="mqtt:topic:stairlights:green" }
+Dimmer StairLights_Blue        "Blue [%d %%]"         <colorlight> (gStairLights) { channel="mqtt:topic:stairlights:blue" }
+Dimmer StairLights_Brightness  "Brightness [%d %%]"   <slider>     (gStairLights) { channel="mqtt:topic:stairlights:brightness" }
+
+// The drop-down options (commandDescription metadata) are filled in by
+// automation/js/stairlights.js from StairLights_PatternList - don't add a commandDescription
+// here, or the rule can't replace it.
+String StairLights_Pattern     "Pattern"              <light>      (gStairLights) { channel="mqtt:topic:stairlights:pattern" }
+String StairLights_PatternList "Pattern list [%s]"    <text>       (gStairLights) { channel="mqtt:topic:stairlights:patternList" }
+
+String StairLights_LastUpdate  "Last update [%s]"     <time>       (gStairLights) { channel="mqtt:topic:stairlights:lastUpdate" }
+String StairLights_BootTime    "Boot time [%s]"       <time>       (gStairLights) { channel="mqtt:topic:stairlights:bootTime" }
