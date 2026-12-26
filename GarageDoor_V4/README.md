@@ -33,24 +33,28 @@ access point: join it and the setup page opens at `http://192.168.42.99/`.
 | open | open | `Transition` (moving, or stopped part way) |
 | closed | closed | `Error` (a stuck or miswired switch) |
 
-The switches are checked every 2 s while MQTT is connected.
+The switches are checked every 2 s whether or not WiFi and MQTT are up, including while it waits for
+WiFi and in setup mode, so the OLED always shows the door. A change while MQTT is down is published
+when it's back.
 
 ## MQTT
 
 | Topic | Direction | Payload |
 |---|---|---|
-| `Garage_Door/GarageDoorButton` | to the controller | `ON` presses the button, `OFF` releases it |
+| `Garage_Door/GarageDoorButton` | to the controller | `ON` presses the button for 0.5 s; `OFF` releases it sooner |
 | `Garage_Door/Status` | from the controller | `Closed`, `Open`, `Transition` or `Error` |
 | `Garage_Door/ClosedContact`, `OpenContact` | from the controller | each switch, `Closed` or `Open` |
 | `Garage_Door/LastUpdate` | from the controller | its local time, at most once a minute |
 | `Garage_Door/BootTime` | from the controller | when it started |
 
-**The button stays pressed until `OFF` arrives.** The controller doesn't release it by itself, so
-openHAB has to send `OFF` shortly after `ON`, e.g. with the item's `expire` metadata
-(`expire="1s,command=OFF"`), or a rule. If the `OFF` is lost (openHAB or the broker restarting at the
-wrong moment), the opener sees its button held down.
+The controller lets go of the button by itself after `BUTTON_PRESS_MS` (500 ms, in
+`include/DeviceSpecific.h`), so a lost `OFF` can't leave the opener's button held down. It also lets
+go straight away if WiFi or MQTT drops, before it starts reconnecting. openHAB can still send `OFF`
+(for example with `expire="1s,command=OFF"` on the item, so a switch item goes back to off); it's
+harmless if the button has already been released.
 
-All the topics are published whenever the door state changes; otherwise only `LastUpdate` goes out.
+All the topics are published whenever the door state changes, and each time MQTT connects or
+reconnects; otherwise only `LastUpdate` goes out.
 The controller also subscribes to `MQTT_Sensors/TestMQTTRequest` but ignores it.
 
 ## OLED

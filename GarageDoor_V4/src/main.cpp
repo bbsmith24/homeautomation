@@ -61,6 +61,8 @@ void LowPower_Release();
 void LowPower_Idle();
 void SetupSensors();
 bool ReadSensors();
+void CheckDoor();
+void ReleaseButton(bool now);
 // handle subscribed messages
 void MQTT_Callback(char* topic, byte* payload, unsigned int length) 
 { 
@@ -81,7 +83,10 @@ void MQTT_Callback(char* topic, byte* payload, unsigned int length)
   {
     if(payloadStr == "ON")
     {
+      // a short press - ReleaseButton() lets go after BUTTON_PRESS_MS even if no "OFF" comes
       digitalWrite(OPENER_BUTTON_PIN, HIGH);
+      buttonPressed = true;
+      buttonPressMillis = millis();
       if(strDoorValue == "Closed")
       {
          oledString[2] = "Opening...";
@@ -94,7 +99,7 @@ void MQTT_Callback(char* topic, byte* payload, unsigned int length)
     }
     else if(payloadStr == "OFF")
     {
-      digitalWrite(OPENER_BUTTON_PIN, LOW);
+      ReleaseButton(true);
     }
   }
 }
@@ -279,6 +284,8 @@ void loop()
 {
   // battery devices: let the CPU light sleep for a moment each pass
   LowPower_Idle();
+  // let go of the opener button once the press has lasted BUTTON_PRESS_MS
+  ReleaseButton(false);
   // settings submitted from the setup page - apply and save them (restarts) once the response has gone out
   if(settingsPending && (millis() - settingsPendingMillis > 1000))
   {
@@ -293,11 +300,14 @@ void loop()
   if(millis() - lastMillis > MQTT_REPORT_INTERVAL_MS)
   {
     lastMillis = millis();
-    // check wifi
+    // the door switches first - the door's state doesn't depend on WiFi or MQTT
+    CheckDoor();
+    // check wifi (CheckDoor() also runs while it waits for a reconnect)
     WiFi_Setup();
-    // nothing happens in AP mode, return
+    // no MQTT in AP mode - keep reading the switches, publish once back on the network
     if(connectMode == AP)
     {
+      mqttWasConnected = false;
       return;
     }
     // check MQTT
@@ -305,24 +315,27 @@ void loop()
     {
       // update local time
       UpdateLocalTime();
-      // if a sensor changed, publish everything
-      if(ReadSensors())
+      // a change since the last publish (maybe while MQTT was down), or MQTT just came back -
+      // publish everything
+      if(publishPending || !mqttWasConnected)
       {
         published_payload[PUBLISH_TIME] = localTimeStr;
         MQTT_Publish();
+        publishPending = false;
         lastTimeMillis = millis();
       }
       // publish time only
-      else
+      else if(millis() - lastTimeMillis > MQTT_TIMEREPORT_INTERVAL_MS)
       {
-        // publish time only
-        if(millis() - lastTimeMillis > MQTT_TIMEREPORT_INTERVAL_MS)
-        {
-          lastTimeMillis = millis();
-          published_payload[PUBLISH_TIME] = localTimeStr;
-          MQTT_Publish(PUBLISH_TIME);
-        }
+        lastTimeMillis = millis();
+        published_payload[PUBLISH_TIME] = localTimeStr;
+        MQTT_Publish(PUBLISH_TIME);
       }
+      mqttWasConnected = true;
+    }
+    else
+    {
+      mqttWasConnected = false;
     }
   }
   ElegantOTA.loop();
@@ -382,7 +395,9 @@ void WiFi_Setup()
     return;
   }
   // not connected (never connected, or connection lost) - keep trying for up to
-  // WIFI_CONNECT_TIMEOUT_MS, then fall back to AP mode so the setup page is reachable
+  // WIFI_CONNECT_TIMEOUT_MS, then fall back to AP mode so the setup page is reachable.
+  // This blocks for seconds at a time, so let go of the opener button first
+  ReleaseButton(true);
   connectMode = NOT_CONNECTED;
   unsigned long startMillis = millis();
   int attemptCount = 0;
@@ -407,6 +422,8 @@ void WiFi_Setup()
       WiFi.reconnect();
     }
     attemptCount++;
+    // this loop can run for WIFI_CONNECT_TIMEOUT_MS - keep watching the door meanwhile
+    CheckDoor();
     WiFi.waitForConnectResult(WIFI_RETRY);
     // waitForConnectResult() returns early for some failures (e.g. SSID not found) - don't spin
     if(WiFi.status() != WL_CONNECTED)
@@ -461,7 +478,8 @@ bool MQTT_Setup()
     mqttFailStartMillis = 0;
     return true;
   }
-  // try to connect to MQTT
+  // try to connect to MQTT - this can block for seconds, so let go of the opener button first
+  ReleaseButton(true);
   MQTT_client.connect(mqttClientID.c_str(), mqtt_user.c_str(), mqtt_password.c_str());
   if(MQTT_client.connected())
   {
@@ -1290,6 +1308,32 @@ void SetupSensors()
   digitalWrite(OPENER_BUTTON_PIN, LOW);
   delay(1000);
   digitalWrite(OPENER_BUTTON_PIN, LOW);
+}
+//
+// let go of the opener button: now = true always (an "OFF", or before something that blocks),
+// otherwise only once the press has lasted BUTTON_PRESS_MS
+//
+void ReleaseButton(bool now)
+{
+  if(!buttonPressed)
+  {
+    return;
+  }
+  if(now || (millis() - buttonPressMillis >= BUTTON_PRESS_MS))
+  {
+    digitalWrite(OPENER_BUTTON_PIN, LOW);
+    buttonPressed = false;
+  }
+}
+//
+// read the door switches whatever the connection state; a change is published when MQTT is next up
+//
+void CheckDoor()
+{
+  if(ReadSensors())
+  {
+    publishPending = true;
+  }
 }
 //
 // read sensors

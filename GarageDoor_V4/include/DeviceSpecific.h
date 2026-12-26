@@ -14,7 +14,7 @@
 #endif
 // WiFi
 // firmware version shown on the setup page - bump when releasing
-#define FW_VERSION "4.1.0"
+#define FW_VERSION "4.2.0"
 String WIFI_HOSTNAME = "GARAGE-DOOR";
 String WIFI_SSID     = SECRET_WIFI_SSID;
 String WIFI_PASSWORD = SECRET_WIFI_PASSWORD;
@@ -70,4 +70,15 @@ String published_payload[MAX_PUBLISH];
 #define VBATT_PIN  A0
 String strDoorValue;
 bool neverUpdated = true;
+// opener button: "ON" presses it, and it lets go by itself after BUTTON_PRESS_MS (or on "OFF",
+// whichever comes first) so a lost "OFF" can't leave the opener's button held down.
+// ReleaseButton() checks it every loop pass and before anything that can block for a while
+#define BUTTON_PRESS_MS 500
+bool buttonPressed = false;
+unsigned long buttonPressMillis = 0;
+// the door switches are read every MQTT_REPORT_INTERVAL_MS whether or not WiFi/MQTT is up
+// (CheckDoor()). A change while MQTT is down sets publishPending; everything is published once MQTT
+// is back, and on every (re)connect so openHAB catches up
+bool publishPending = false;
+bool mqttWasConnected = false;
 
