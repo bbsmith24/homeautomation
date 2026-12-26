@@ -13,7 +13,7 @@
 #include <sys/time.h>
 
 // firmware version shown on the display at startup - bump when releasing
-#define FW_VERSION "1.6.0"
+#define FW_VERSION "1.7.0"
 #define DEVICE_NAME "LightDriverCode"
 
 // ----- clock and display schedule -----
@@ -36,14 +36,15 @@ volatile int tzOffsetMin = 0;           // browser's getTimezoneOffset(): minute
 char tzRule[TZ_RULE_MAX] = "";
 portMUX_TYPE tzMux = portMUX_INITIALIZER_UNLOCKED;
 volatile bool statusDirty = true;       // web handler changed clock/schedule - loop() redraws the OLED
-// inside the window the pattern plays for PATTERN_RUN_MIN out of every PATTERN_CYCLE_MIN minutes,
-// lined up with the clock (10 / 15 = :00-:10, :15-:25, :30-:40, :45-:55); the default lights otherwise
-#define PATTERN_RUN_MIN 10
-#define PATTERN_CYCLE_MIN 15
-// the cycle is counted from local midnight, so it has to fit the day exactly or the last cycle
-// before midnight is cut short (an overnight window would see the pattern restart early at 00:00)
-static_assert((24 * 60) % PATTERN_CYCLE_MIN == 0, "PATTERN_CYCLE_MIN must divide 1440 (minutes per day)");
-static_assert(PATTERN_RUN_MIN <= PATTERN_CYCLE_MIN, "PATTERN_RUN_MIN must not be longer than PATTERN_CYCLE_MIN");
+// inside the window the pattern plays for patternRunMin out of every patternCycleMin minutes,
+// counted from the display start time (start 17:00, 10 / 15 = 17:00-17:10, 17:15-17:25, ...); the
+// default lights the rest of each cycle. Set on the setup page and saved in flash ("run", "cycle").
+// Counting from the start time (not midnight) lets any cycle length work across midnight
+#define PATTERN_RUN_MIN_DEFAULT 10
+#define PATTERN_CYCLE_MIN_DEFAULT 15
+#define PATTERN_CYCLE_MIN_MAX 1440   // one day
+volatile int patternRunMin = PATTERN_RUN_MIN_DEFAULT;      // 0 .. patternCycleMin (0 = never, = cycle = always)
+volatile int patternCycleMin = PATTERN_CYCLE_MIN_DEFAULT;  // 1 .. PATTERN_CYCLE_MIN_MAX
 // LIGHTS_MANUAL - a light's button on the setup page was pressed: the lights hold what the buttons
 // set (starting from what was on at the time) and the schedule waits until "Resume schedule" or
 // "Play pattern now" is pressed

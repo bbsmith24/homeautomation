@@ -12,6 +12,7 @@
 !/LightDriverMQTT/
 !/LightDriverCode/
 !/LightDriverSetup/
+!/StairLightsSetup/
 
 # local credentials (each project's include/secrets.h - see include/secrets.example.h)
 secrets.h

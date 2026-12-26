@@ -13,7 +13,7 @@
   #error "include/secrets.h is missing - copy include/secrets.example.h to include/secrets.h and fill in your WiFi/MQTT settings"
 #endif
 // firmware version shown on the setup page - bump when releasing
-#define FW_VERSION "5.1.0"
+#define FW_VERSION "5.2.0"
 // WiFi
 String WIFI_HOSTNAME = "STAIR-LIGHTS";
 String WIFI_SSID     = SECRET_WIFI_SSID;
@@ -84,7 +84,46 @@ uint8_t greenVal;
 uint8_t blueVal;
 uint8_t brightVal;
 uint8_t patternVal;
-bool lightingChange = false;
+volatile bool lightingChange = false;
+
+// ----- stored patterns -----
+// The setup file (made by StairLightsSetup, uploaded on the /lights page) holds any number of
+// patterns. "[pattern] name" starts each one, then one step per line: 14 colours, light 1 first,
+// each RRGGBBLL (hex red, green, blue, brightness - RRGGBB alone = full brightness, - = off),
+// then the step's time in ms. Steps play in order and start over after the last one. A static
+// pattern has time 0 on every step: its first step stays on until MQTT (or /lights) picks
+// something else. Blank lines and anything after # or // are ignored.
+// Stair_Lights/Pattern picks what shows: 0 = the solid colour from the RGB/brightness topics,
+// 1.. = that pattern from the file (a pattern's name works too). The choice is kept in flash.
+#include <vector>
+#define PATTERN_FILE "/patterns.txt"
+#define PATTERN_UPLOAD_FILE "/patterns.new"   // upload lands here, replaces PATTERN_FILE once checked
+#define SELECTED_FILE "/selected.txt"
+#define MAX_PATTERNS 32
+#define MAX_PATTERN_STEPS 1000                // per pattern - 46 KB of steps in RAM
+#define MAX_STEP_MS 3600000UL
+#define MAX_PATTERN_NAME 32
+#define MAX_PATTERN_LINE 300
+#define MAX_PATTERN_FILE_BYTES 524288UL
+// one step: each light's colour (already scaled by its brightness) for ms milliseconds
+struct StairStep
+{
+  uint32_t ms;
+  uint8_t rgb[NUMPIXELS][3];
+};
+std::vector<StairStep> patternSteps;          // the playing pattern - ColorChangeTask only
+std::vector<String> patternNames;             // names in file order - under fileMutex
+SemaphoreHandle_t fileMutex = NULL;           // pattern file and patternNames
+volatile int requestedPattern = 0;            // 0 = solid colour, 1.. = pattern
+volatile bool patternReload = false;          // the file changed - ColorChangeTask reloads
+volatile bool saveSelection = false;          // loop() writes requestedPattern to flash
+volatile bool publishNames = false;           // loop() sends the pattern names over MQTT
+// what the lights show, for OLED line 3 and the /lights page - ColorChangeTask writes it
+portMUX_TYPE lightStatusMux = portMUX_INITIALIZER_UNLOCKED;
+char lightStatus[48] = "";
+volatile bool lightStatusChanged = false;
+File patternUploadFile;                       // web server's task only
+bool patternUploadTooBig = false;
 
 
 

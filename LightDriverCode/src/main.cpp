@@ -56,6 +56,8 @@ String ClockString();
 String MinutesToHHMM(int minutes);
 int HHMMToMinutes(const String &hhmm);
 bool InDisplayWindow();
+bool ValidPatternSchedule(int cycle, int run);
+int WholeNumber(const String &text);
 LightsMode LightsModeNow();
 const char *LightsModeName(LightsMode mode);
 void EnterLightsMode(LightsMode mode);
@@ -708,7 +710,16 @@ void LoadSettings()
   displayEndMin = prefs.getInt("end", 0);
   tzOffsetMin = prefs.getInt("tzoff", 0);
   String savedRule = prefs.getString("tz", "");
+  int cycle = prefs.getInt("cycle", PATTERN_CYCLE_MIN_DEFAULT);
+  int run = prefs.getInt("run", PATTERN_RUN_MIN_DEFAULT);
   prefs.end();
+  if(!ValidPatternSchedule(cycle, run))
+  {
+    cycle = PATTERN_CYCLE_MIN_DEFAULT;
+    run = PATTERN_RUN_MIN_DEFAULT;
+  }
+  patternCycleMin = cycle;
+  patternRunMin = run;
   // saved rule (with daylight saving), or the fixed offset from older firmware / no rule sent
   if((savedRule.length() == 0) || !ApplyTimeZoneRule(savedRule.c_str(), 0, 0))
   {
@@ -777,21 +788,54 @@ bool InDisplayWindow()
   }
   return (nowMin >= displayStartMin) || (nowMin < displayEndMin);
 }
+// "0" .. "99999" -> the number, anything else (blank, sign, letters, too long) -> -1
+int WholeNumber(const String &text)
+{
+  String trimmed = text;
+  trimmed.trim();
+  if((trimmed.length() == 0) || (trimmed.length() > 5))
+  {
+    return -1;
+  }
+  for(size_t idx = 0; idx < trimmed.length(); idx++)
+  {
+    if(!isdigit((unsigned char)trimmed[idx]))
+    {
+      return -1;
+    }
+  }
+  return trimmed.toInt();
+}
+// every cycle minutes for run minutes: cycle 1 .. 1440, run 0 .. cycle
+bool ValidPatternSchedule(int cycle, int run)
+{
+  return (cycle >= 1) && (cycle <= PATTERN_CYCLE_MIN_MAX) && (run >= 0) && (run <= cycle);
+}
 // what the lights should be doing now: off outside the display window; inside it the pattern for
-// the first PATTERN_RUN_MIN of every PATTERN_CYCLE_MIN (counted from local midnight, so it lines
-// up with the clock) and the default lights for the rest. Before the clock is set the same cycle runs on
-// time since power-up
+// the first patternRunMin of every patternCycleMin, counted from the display start time (wrapping
+// past midnight with the window), and the default lights for the rest. Before the clock is set
+// the same cycle runs on time since power-up
 LightsMode LightsModeNow()
 {
   if(!InDisplayWindow())
   {
     return LIGHTS_OFF;
   }
+  int cycle = patternCycleMin, run = patternRunMin;
+  if(run <= 0)
+  {
+    return LIGHTS_DEFAULT;
+  }
+  if(run >= cycle)
+  {
+    return LIGHTS_PATTERN;
+  }
   time_t now = time(nullptr);
   struct tm tmNow;
   localtime_r(&now, &tmNow);
   long secOfDay = tmNow.tm_hour * 3600L + tmNow.tm_min * 60L + tmNow.tm_sec;
-  return ((secOfDay % (PATTERN_CYCLE_MIN * 60L)) < (PATTERN_RUN_MIN * 60L)) ? LIGHTS_PATTERN : LIGHTS_DEFAULT;
+  long sinceStart = (secOfDay - displayStartMin * 60L + 86400L) % 86400L;
+  return ((sinceStart % (cycle * 60L)) < (run * 60L)) ? LIGHTS_PATTERN : LIGHTS_DEFAULT;
 }
 const char *LightsModeName(LightsMode mode)
 {
@@ -920,18 +964,44 @@ void TakeManualRequests()
   EnterLightsMode(LIGHTS_MANUAL);
 }
 // OLED line 1: "HH:MM PAT 17:00-23:00" (PAT / DEF = default / OFF, NOW = play now, MAN = manual) once the clock is set, the setup
-// address until then
+// address until then. Line 2, once the clock is set: SX1509 state and the time zone -
+// "SX1509 OK DST UTC-4" (daylight saving now), "STD UTC-5" (has DST, standard time now) or just
+// "UTC-7" (no daylight saving rule)
 void ShowScheduleStatus()
 {
   if(otaRunning)
   {
     return;
   }
+  bool changed = false;
   if(ClockSet())
   {
     time_t now = time(nullptr);
     struct tm tmNow;
     localtime_r(&now, &tmNow);
+    int aheadMin = -LocalOffsetMin(now);
+    int absMin = abs(aheadMin);
+    char zone[16];
+    if(absMin % 60)
+    {
+      snprintf(zone, sizeof(zone), "UTC%c%d:%02d", (aheadMin < 0) ? '-' : '+', absMin / 60, absMin % 60);
+    }
+    else
+    {
+      snprintf(zone, sizeof(zone), "UTC%c%d", (aheadMin < 0) ? '-' : '+', absMin / 60);
+    }
+    bool hasDst = (TzRuleNow().indexOf(',') >= 0);   // rule with change dates
+    const char *dstStr = hasDst ? ((tmNow.tm_isdst > 0) ? "DST " : "STD ") : "";
+    sprintf(tmpStr, "%s %s%s", sx1509Ok ? "SX1509 OK" : "NO SX1509", dstStr, zone);
+    if(strlen(tmpStr) > 21)   // 21 characters fit across the OLED - e.g. UTC-3:30
+    {
+      sprintf(tmpStr, "%s %s%s", sx1509Ok ? "SX OK" : "NO SX", dstStr, zone);
+    }
+    if(oledString[2] != tmpStr)
+    {
+      oledString[2] = tmpStr;
+      changed = true;
+    }
     const char *modeStr = playNowActive ? "NOW" : (lightsMode == LIGHTS_MANUAL) ? "MAN" :
       ((lightsMode == LIGHTS_PATTERN) ? "PAT" : ((lightsMode == LIGHTS_DEFAULT) ? "DEF" : "OFF"));
     if(displayStartMin == displayEndMin)
@@ -951,6 +1021,11 @@ void ShowScheduleStatus()
   if(oledString[1] != tmpStr)
   {
     oledString[1] = tmpStr;
+    changed = true;
+  }
+  // the OLED shares the I2C bus - one redraw for both lines, only when something changed
+  if(changed)
+  {
     RefreshOLED(1);
   }
 }
@@ -1014,12 +1089,18 @@ schedule waits, until you press Resume schedule or Play pattern now.</p>
 <input type="time" id="start" name="start" value="{{START}}" required>
 <label for="end">Display end time</label>
 <input type="time" id="end" name="end" value="{{END}}" required>
+<label for="cycle">Pattern schedule</label>
+Every <input type="number" id="cycle" name="cycle" value="{{CYCLE}}" min="1" max="1440" step="1" style="width:4.5em" required>
+minutes, play the pattern for
+<input type="number" id="run" name="run" value="{{RUN}}" min="0" max="{{CYCLE}}" step="1" style="width:4.5em" required> minutes
 <input type="hidden" id="epoch" name="epoch"><input type="hidden" id="tzoff" name="tzoff"><input type="hidden" id="tz" name="tz">
 <p><button type="submit">Save</button></p>
 </form>
 <p class="note">Inside the display window the pattern plays for the first {{RUN}} minutes of every
-{{CYCLE}} (on the clock: :00, :15, ...) and the pattern file's default lights are on the rest of the
-time (all lights if the file has no default); outside it all lights are off. Same start and end time = all day. A start later than the end runs
+{{CYCLE}}, counted from the start time (start 17:00, every 15 for 10: 17:00-17:10, 17:15-17:25, ...),
+and the pattern file's default lights are on the rest of the time (all lights if the file has no
+default). Play for 0 minutes = default lights only; play for the whole cycle = pattern all the time.
+Outside the window all lights are off. Same start and end time = all day. A start later than the end runs
 overnight (e.g. 17:00 to 01:00). The controller clock and time zone are set from this device
 when this page opens. Daylight saving changes happen by themselves (time zone rule:
 <code>{{TZ}}</code>). The clock is lost when power is removed, so open this page again after a power cut.</p>
@@ -1063,6 +1144,8 @@ function tzRule(){
  return 'STD'+tzOff(std)+'DST'+tzOff(dst)+','+rule(start)+','+rule(end);
 }
 function fillTime(){var d=new Date();$('epoch').value=Math.floor(d.getTime()/1000);$('tzoff').value=d.getTimezoneOffset();$('tz').value=tzRule();}
+// "play for" can't be longer than "every"
+$('cycle').addEventListener('input',function(){$('run').max=$('cycle').value;});
 function tick(){$('browser').textContent=new Date().toLocaleString();}
 tick();setInterval(tick,1000);
 fillTime();
@@ -1134,7 +1217,7 @@ String LightsStateString()
   }
   String state = (lightsMode == LIGHTS_PATTERN) ? "pattern" : "default lights";
   char buf[40];   // not tmpStr - this runs in the web server's task, loop() uses tmpStr
-  snprintf(buf, sizeof(buf), " (pattern %d of every %d min", PATTERN_RUN_MIN, PATTERN_CYCLE_MIN);
+  snprintf(buf, sizeof(buf), " (pattern %d of every %d min", (int)patternRunMin, (int)patternCycleMin);
   state += buf;
   if(!ClockSet())
   {
@@ -1160,8 +1243,8 @@ void SendSetupPage(AsyncWebServerRequest *request)
   page.replace("{{START}}", MinutesToHHMM(displayStartMin));
   page.replace("{{END}}", MinutesToHHMM(displayEndMin));
   page.replace("{{STATE}}", LightsStateString());
-  page.replace("{{RUN}}", String(PATTERN_RUN_MIN));
-  page.replace("{{CYCLE}}", String(PATTERN_CYCLE_MIN));
+  page.replace("{{RUN}}", String((int)patternRunMin));
+  page.replace("{{CYCLE}}", String((int)patternCycleMin));
   page.replace("{{PATTERN}}", PatternInfoString());
   page.replace("{{BUTTONS}}", LightButtonsHtml());
   page.replace("{{BITS}}", BitsString(outputBits));
@@ -1272,15 +1355,29 @@ void Setup_WebPages()
       request->send(400, "text/plain", "start and end must be HH:MM");
       return;
     }
+    // pattern schedule - every cycle minutes for run minutes. Missing (a page from older firmware)
+    // keeps what's set now
+    int cycle = request->hasParam("cycle", true) ? WholeNumber(request->getParam("cycle", true)->value()) : (int)patternCycleMin;
+    int run = request->hasParam("run", true) ? WholeNumber(request->getParam("run", true)->value()) : (int)patternRunMin;
+    if(!ValidPatternSchedule(cycle, run))
+    {
+      request->send(400, "text/plain", "pattern schedule: every 1 to 1440 minutes, play for 0 up to that many minutes");
+      return;
+    }
     displayStartMin = startMin;
     displayEndMin = endMin;
+    patternCycleMin = cycle;
+    patternRunMin = run;
     prefs.begin(PREFS_NAMESPACE, false);
     prefs.putInt("start", startMin);
     prefs.putInt("end", endMin);
+    prefs.putInt("cycle", cycle);
+    prefs.putInt("run", run);
     prefs.end();
     statusDirty = true;   // loop() turns the lights on/off right away if needed
     #ifdef DEBUG_VERBOSE
-      Serial.printf("[Schedule] display window %s - %s\n", MinutesToHHMM(startMin).c_str(), MinutesToHHMM(endMin).c_str());
+      Serial.printf("[Schedule] display window %s - %s, pattern %d of every %d min\n", MinutesToHHMM(startMin).c_str(),
+        MinutesToHHMM(endMin).c_str(), run, cycle);
     #endif
     request->redirect("/");
   });

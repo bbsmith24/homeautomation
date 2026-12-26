@@ -58,6 +58,15 @@ void LowPower_Release();
 void LowPower_Idle();
 void ColorChangeTask(void * parameter);
 void SetColors(uint8_t r, uint8_t g, uint8_t b, uint8_t bright);
+bool ScanPatternFile(const char *path, std::vector<String> *names, int want, std::vector<StairStep> *steps, String &err);
+int PatternCount();
+int FindPattern(const String &text);
+void SelectPattern(int number);
+void SetLightStatus(const String &text);
+void LightsWebSetup();
+void PatternUploadChunk(AsyncWebServerRequest *request, const String &filename, size_t index, uint8_t *data, size_t len, bool final);
+String LightsStateString();
+String HtmlEscape(const String &text);
 // handle subscribed messages
 void MQTT_Callback(char* topic, byte* message, unsigned int length) 
 { 
@@ -128,11 +137,15 @@ void MQTT_Callback(char* topic, byte* message, unsigned int length)
   }
   else if(strcmp(topic, subscribed_topic[SUBSCRIBE_PATTERN].c_str()) == 0)
   {
-    patternVal =  atoi(messageTemp.c_str());
-    lightingChange = true;
+    // 0 = solid colour, 1.. = pattern from the setup file, or a pattern's name
+    int number = FindPattern(messageTemp);
+    if(number >= 0)
+    {
+      patternVal = number;
+      SelectPattern(number);
+    }
     #ifdef DEBUG_VERBOSE
-      Serial.print("Pattern ");
-      Serial.println(patternVal);
+      Serial.printf("Pattern \"%s\" -> %d%s\n", messageTemp.c_str(), number, (number < 0) ? " (no such pattern, ignored)" : "");
     #endif
   }
   #ifdef DEBUG_EXTRA_VERBOSE
@@ -147,9 +160,7 @@ void MQTT_Callback(char* topic, byte* message, unsigned int length)
     Serial.print(" 0x");
     Serial.println(brightVal, HEX);
   #endif
-  sprintf(tmpStr, "%d, %d, %d, %d, %d",redVal, greenVal, blueVal, brightVal, patternVal);
-  oledString[2] = tmpStr;
-  RefreshOLED(1);  
+  // OLED line 3 follows what ColorChangeTask shows (lightStatus)
 }
 //
 // main setup
@@ -188,6 +199,8 @@ void setup()
   // load login credentials and other wifi/mqtt info
   // creates homepage with credential info
   LoadCredentials();
+  // guards the pattern setup file and its names - MQTT, the web pages and ColorChangeTask share them
+  fileMutex = xSemaphoreCreateMutex();
 
   if(strlen(mqtt_server.c_str()) == 0)
   {
@@ -307,6 +320,9 @@ void setup()
   ElegantOTA.onProgress(onOTAProgress);
   ElegantOTA.onEnd(onOTAEnd);
 
+  // stored patterns: the /lights page (upload, try a pattern) and the names from the setup file
+  LightsWebSetup();
+
   // Start web server
   server.begin();
   redVal = 255;
@@ -314,6 +330,31 @@ void setup()
   blueVal = 255;
   brightVal = 32;
   patternVal = 0;
+  lightingChange = true;   // ColorChangeTask shows the solid colour once it starts
+  if(LittleFS.exists(PATTERN_FILE))
+  {
+    String err;
+    if(!ScanPatternFile(PATTERN_FILE, &patternNames, 0, nullptr, err))
+    {
+      patternNames.clear();
+      Serial.printf("[Patterns] %s: %s\n", PATTERN_FILE, err.c_str());
+    }
+  }
+  // what was playing before the restart (openHAB may send it again anyway)
+  if(LittleFS.exists(SELECTED_FILE))
+  {
+    String saved = LITTLEFS_ReadFile(LittleFS, SELECTED_FILE);
+    saved.trim();
+    int number = saved.toInt();
+    if((number >= 0) && (number <= (int)patternNames.size()))
+    {
+      requestedPattern = number;
+      patternVal = number;
+    }
+  }
+  #ifdef DEBUG_VERBOSE
+    Serial.printf("[Patterns] %u in %s, showing %d\n", (unsigned)patternNames.size(), PATTERN_FILE, (int)requestedPattern);
+  #endif
   // create color change task on core 0
   // tried this to fix what ended up to be an incompatiblity between
   // PrettyOTA and the Neopixel libraries. Ultimatly changing back to 
@@ -371,9 +412,35 @@ void loop()
       }
     }
   }
-  if(lightingChange)
+  // the lights themselves are ColorChangeTask's - here only the slow work it hands over
+  if(lightStatusChanged)
   {
-    SetColors(redVal, greenVal, blueVal, brightVal);
+    portENTER_CRITICAL(&lightStatusMux);
+    String status = lightStatus;
+    lightStatusChanged = false;
+    portEXIT_CRITICAL(&lightStatusMux);
+    oledString[2] = status;
+    RefreshOLED(1);
+  }
+  if(saveSelection)
+  {
+    saveSelection = false;
+    xSemaphoreTake(fileMutex, portMAX_DELAY);
+    LITTLEFS_WriteFile(LittleFS, SELECTED_FILE, String((int)requestedPattern).c_str());
+    xSemaphoreGive(fileMutex);
+  }
+  if(publishNames && mqtt_connected)
+  {
+    publishNames = false;
+    // one message per pattern, "number name", for an openHAB selection list
+    xSemaphoreTake(fileMutex, portMAX_DELAY);
+    std::vector<String> names = patternNames;
+    xSemaphoreGive(fileMutex);
+    for(size_t idx = 0; idx < names.size(); idx++)
+    {
+      published_payload[PUBLISH_ADD_PATTERN_NAME] = String(idx + 1) + " " + names[idx];
+      MQTT_Publish(PUBLISH_ADD_PATTERN_NAME);
+    }
   }
   ElegantOTA.loop();
   MQTT_client.loop();
@@ -523,6 +590,7 @@ bool MQTT_Setup()
     // set up MQTT subscriptions
     // also lists published topics
     MQTT_Subscribe();
+    publishNames = true;   // loop() sends the pattern names
     #ifdef DEBUG_EXTRA_VERBOSE
     Serial.println("MQTT ready");
     #endif
@@ -811,6 +879,8 @@ void WriteHTML()
   LITTLEFS_AppendFile(LittleFS, pagePath, "            <input type =\"submit\" value =\"Submit\">");
   // type="button" so it doesn't submit (save + restart) the settings form
   strcpy(tmpStr, "          <button type=\"button\" onclick=\"location.href='/update'\">OTA</button>");
+  LITTLEFS_AppendFile(LittleFS, pagePath, tmpStr);
+  strcpy(tmpStr, "          <button type=\"button\" onclick=\"location.href='/lights'\">Lights and patterns</button>");
   LITTLEFS_AppendFile(LittleFS, pagePath, tmpStr);
 
   LITTLEFS_AppendFile(LittleFS, pagePath, "          </p>");
@@ -1291,46 +1361,590 @@ void LowPower_Idle()
 }
 // ================================ end low power functions ================================// ================================ begin device specific functions ========================================
 //
+// the strip belongs to this task (core 0): it shows the solid colour (pattern 0) or plays the
+// selected pattern from the setup file, looping. Others only set requestedPattern /
+// patternReload / lightingChange
+static void ShowStep(const StairStep &step)
+{
+  for(int pixelIdx = 0; pixelIdx < NUMPIXELS; pixelIdx++)
+  {
+    neoPixelStrip.setLedColorData(pixelIdx, step.rgb[pixelIdx][0], step.rgb[pixelIdx][1], step.rgb[pixelIdx][2]);
+  }
+  neoPixelStrip.show();
+}
 void ColorChangeTask( void * parameter)
 {
   Serial.printf("ColorChangeTask on core %d\n", xPortGetCoreID());
-  //neoPixelStrip = Adafruit_NeoPixel(NUMPIXELS, NEO_PIN, NEO_GRB + NEO_KHZ400);
-  //neoPixelStrip = Freenove_ESP32_WS2812(NUMPIXELS, NEO_PIN, NEO_CHANNEL, TYPE_GRB);
   neoPixelStrip.begin();
+  neoPixelStrip.setBrightness(MAX_BRIGHT);   // each light's brightness is in its colour
   Serial.printf("neoPixelStrip started on core %d\n", xPortGetCoreID());
+  int playing = -1;            // what's showing: 0 = solid colour, 1.. = pattern
+  size_t stepIdx = 0;
+  unsigned long stepStart = 0;
   while(true)
   {
-    if(lightingChange)
+    int want = requestedPattern;
+    if(patternReload || (want != playing))
+    {
+      patternReload = false;
+      patternSteps.clear();
+      patternSteps.shrink_to_fit();   // give the last pattern's RAM back before loading the next
+      String name;
+      if(want > 0)
+      {
+        String err;
+        xSemaphoreTake(fileMutex, portMAX_DELAY);
+        bool ok = ScanPatternFile(PATTERN_FILE, nullptr, want, &patternSteps, err) && (patternSteps.size() > 0);
+        if(ok && (want <= (int)patternNames.size()))
+        {
+          name = patternNames[want - 1];
+        }
+        xSemaphoreGive(fileMutex);
+        if(!ok)
+        {
+          Serial.printf("[Patterns] can't play %d: %s - solid colour instead\n", want, err.c_str());
+          patternSteps.clear();
+        }
+      }
+      playing = want;
+      stepIdx = 0;
+      stepStart = millis();
+      if(patternSteps.size() > 0)
+      {
+        ShowStep(patternSteps[0]);
+        SetLightStatus("P" + String(playing) + " " + name);
+      }
+      else
+      {
+        lightingChange = true;   // solid colour (pattern 0, or the pattern couldn't be read)
+      }
+    }
+    // a static pattern (every time 0) holds its first step until MQTT or /lights picks another
+    if((patternSteps.size() > 0) && (patternSteps[stepIdx].ms > 0))
+    {
+      unsigned long now = millis();
+      if(now - stepStart >= patternSteps[stepIdx].ms)
+      {
+        stepStart += patternSteps[stepIdx].ms;
+        if(now - stepStart > 1000)
+        {
+          stepStart = now;   // fell well behind (e.g. a long flash write) - don't race to catch up
+        }
+        stepIdx = (stepIdx + 1) % patternSteps.size();
+        ShowStep(patternSteps[stepIdx]);
+      }
+    }
+    else if(lightingChange)
     {
       SetColors(redVal, greenVal, blueVal, brightVal);
     }
+    vTaskDelay(1);
   }
 }
-//
+// the solid colour (pattern 0) - brightness scales the colour, as in a pattern step
 void SetColors(uint8_t r, uint8_t g, uint8_t b, uint8_t bright)
 {
   #ifdef DEBUG_VERBOSE
     Serial.printf("SetColor(%d, %d, %d, %d) on core %d\n", r, g, b, bright, xPortGetCoreID());
   #endif
-  redVal = r;
-  greenVal = g;
-  blueVal = b;
-  brightVal = bright;
-  neoPixelStrip.setBrightness(bright);
+  lightingChange = false;
+  uint8_t sr = (r * bright + 127) / 255, sg = (g * bright + 127) / 255, sb = (b * bright + 127) / 255;
   for(int pixelIdx = 0; pixelIdx < NUMPIXELS; pixelIdx++)
   {
-    //neoPixelStrip.setPixelColor(pixelIdx, r, g, b);  // adafruit library
-    neoPixelStrip.setLedColorData(pixelIdx, r, g, b);  // Freenove library
+    neoPixelStrip.setLedColorData(pixelIdx, sr, sg, sb);  // Freenove library
   }
-  #ifdef DEBUG_VERBOSE
-    Serial.println("neoPixelStrip.show();");
-  #endif
   neoPixelStrip.show();
-  sprintf(tmpStr, "R%d G%d B%d Br%d",r, g, b, bright);
-  oledString[2] = tmpStr;
-  //RefreshOLED(1);  
-  #ifdef DEBUG_VERBOSE
-    Serial.println("set lightingChange = false;");
-  #endif
-  lightingChange = false;
+  char buf[48];
+  snprintf(buf, sizeof(buf), "R%d G%d B%d Br%d", r, g, b, bright);
+  SetLightStatus(buf);
+}
+// OLED line 3 / the /lights page - any task; loop() redraws the OLED
+void SetLightStatus(const String &text)
+{
+  portENTER_CRITICAL(&lightStatusMux);
+  strlcpy(lightStatus, text.c_str(), sizeof(lightStatus));
+  lightStatusChanged = true;
+  portEXIT_CRITICAL(&lightStatusMux);
+}
+String LightsStateString()
+{
+  char copy[sizeof(lightStatus)];
+  portENTER_CRITICAL(&lightStatusMux);
+  strlcpy(copy, lightStatus, sizeof(copy));
+  portEXIT_CRITICAL(&lightStatusMux);
+  return String(copy);
+}
+// show number (0 = solid colour, 1.. = pattern) and keep the choice in flash
+void SelectPattern(int number)
+{
+  requestedPattern = number;
+  patternReload = true;   // same number again = start the pattern over
+  saveSelection = true;
+}
+int PatternCount()
+{
+  xSemaphoreTake(fileMutex, portMAX_DELAY);
+  int count = patternNames.size();
+  xSemaphoreGive(fileMutex);
+  return count;
+}
+// "0" .. "N" or a pattern's name (any case) -> its number, -1 = no such pattern
+int FindPattern(const String &text)
+{
+  String wanted = text;
+  wanted.trim();
+  if(wanted.length() == 0)
+  {
+    return -1;
+  }
+  bool digits = true;
+  for(size_t idx = 0; idx < wanted.length(); idx++)
+  {
+    digits = digits && isdigit((unsigned char)wanted[idx]);
+  }
+  int found = -1;
+  xSemaphoreTake(fileMutex, portMAX_DELAY);
+  if(digits && (wanted.length() <= 3))
+  {
+    int number = wanted.toInt();
+    found = (number <= (int)patternNames.size()) ? number : -1;
+  }
+  else
+  {
+    for(size_t idx = 0; idx < patternNames.size(); idx++)
+    {
+      if(patternNames[idx].equalsIgnoreCase(wanted))
+      {
+        found = idx + 1;
+        break;
+      }
+    }
+  }
+  xSemaphoreGive(fileMutex);
+  return found;
+}
+// ---- setup file reader. Same rules as StairLightsSetup's PatternFile.Parse()
+// a colour: "-" = off, RRGGBB = full brightness, RRGGBBLL = with brightness LL - scaled into rgb
+static bool ParseColour(const char *token, uint8_t rgb[3])
+{
+  if(strcmp(token, "-") == 0)
+  {
+    rgb[0] = rgb[1] = rgb[2] = 0;
+    return true;
+  }
+  size_t len = strlen(token);
+  if((len != 6) && (len != 8))
+  {
+    return false;
+  }
+  uint8_t value[4] = { 0, 0, 0, 255 };
+  for(size_t idx = 0; idx < len; idx++)
+  {
+    char ch = token[idx];
+    int nibble = isdigit((unsigned char)ch) ? ch - '0' : ((ch >= 'a') && (ch <= 'f')) ? ch - 'a' + 10 :
+                 ((ch >= 'A') && (ch <= 'F')) ? ch - 'A' + 10 : -1;
+    if(nibble < 0)
+    {
+      return false;
+    }
+    if((idx % 2) == 0)
+    {
+      value[idx / 2] = nibble << 4;
+    }
+    else
+    {
+      value[idx / 2] |= nibble;
+    }
+  }
+  for(int c = 0; c < 3; c++)
+  {
+    rgb[c] = (value[c] * value[3] + 127) / 255;
+  }
+  return true;
+}
+// one line: kind 0 = nothing on it, 1 = "[pattern] name", 2 = a step. false + err if it's bad
+static bool ParsePatternLine(String line, int &kind, String &name, StairStep &step, String &err)
+{
+  int cut = line.indexOf('#');
+  if(cut >= 0)
+  {
+    line.remove(cut);
+  }
+  cut = line.indexOf("//");
+  if(cut >= 0)
+  {
+    line.remove(cut);
+  }
+  line.trim();
+  kind = 0;
+  if(line.length() == 0)
+  {
+    return true;
+  }
+  if(line.startsWith("["))
+  {
+    if((line.length() < 9) || !line.substring(0, 9).equalsIgnoreCase("[pattern]"))
+    {
+      err = "unknown section \"" + line + "\" - a pattern starts with [pattern] name";
+      return false;
+    }
+    name = line.substring(9);
+    name.trim();
+    if(name.length() > MAX_PATTERN_NAME)
+    {
+      name = name.substring(0, MAX_PATTERN_NAME);
+    }
+    kind = 1;
+    return true;
+  }
+  char buf[MAX_PATTERN_LINE + 1];
+  strlcpy(buf, line.c_str(), sizeof(buf));
+  for(char *p = buf; *p; p++)
+  {
+    if((*p == '\t') || (*p == ','))
+    {
+      *p = ' ';
+    }
+  }
+  char *save = nullptr;
+  int count = 0;
+  for(char *token = strtok_r(buf, " ", &save); token; token = strtok_r(nullptr, " ", &save))
+  {
+    if(count < NUMPIXELS)
+    {
+      if(!ParseColour(token, step.rgb[count]))
+      {
+        err = "light " + String(count + 1) + ": \"" + String(token) + "\" isn't a colour (RRGGBBLL, RRGGBB or -)";
+        return false;
+      }
+    }
+    else if(count == NUMPIXELS)
+    {
+      bool digits = (strlen(token) <= 7);
+      for(char *p = token; *p && digits; p++)
+      {
+        digits = isdigit((unsigned char)*p);
+      }
+      unsigned long ms = digits ? strtoul(token, nullptr, 10) : MAX_STEP_MS + 1;
+      if(ms > MAX_STEP_MS)
+      {
+        err = "time must be 0 (static) or 1 to " + String(MAX_STEP_MS) + " ms (\"" + String(token) + "\")";
+        return false;
+      }
+      step.ms = ms;
+    }
+    count++;
+  }
+  if(count != NUMPIXELS + 1)
+  {
+    err = "expected " + String(NUMPIXELS) + " colours then a time in ms, got " + String(count) + " values";
+    return false;
+  }
+  kind = 2;
+  return true;
+}
+// read the setup file at path, checking every line. names (if given) gets every pattern's name;
+// steps (if given) gets the steps of pattern number want (1 = first). false + err on any problem.
+// Caller holds fileMutex for PATTERN_FILE
+bool ScanPatternFile(const char *path, std::vector<String> *names, int want, std::vector<StairStep> *steps, String &err)
+{
+  File file = LittleFS.open(path, "r");
+  if(!file)
+  {
+    err = "can't open " + String(path);
+    return false;
+  }
+  if(names)
+  {
+    names->clear();
+  }
+  if(steps)
+  {
+    steps->clear();
+  }
+  int lineNo = 0, patternCount = 0, stepCount = 0, zeroCount = 0;
+  StairStep step;
+  String name;
+  bool ok = true;
+  while(ok && file.available())
+  {
+    String line = file.readStringUntil('\n');
+    lineNo++;
+    int kind;
+    if(line.length() > MAX_PATTERN_LINE)
+    {
+      err = "longer than " + String(MAX_PATTERN_LINE) + " characters";
+      ok = false;
+    }
+    else if(!ParsePatternLine(line, kind, name, step, err))
+    {
+      ok = false;
+    }
+    else if(kind == 1)
+    {
+      if((patternCount > 0) && (stepCount == 0))
+      {
+        err = "pattern " + String(patternCount) + " has no steps";
+        ok = false;
+      }
+      else if((zeroCount > 0) && (zeroCount != stepCount))
+      {
+        err = "pattern " + String(patternCount) + ": time 0 (static) has to be on every step or none";
+        ok = false;
+      }
+      else if(patternCount >= MAX_PATTERNS)
+      {
+        err = "more than " + String(MAX_PATTERNS) + " patterns";
+        ok = false;
+      }
+      else
+      {
+        patternCount++;
+        stepCount = 0;
+        zeroCount = 0;
+        if(names)
+        {
+          names->push_back(name.length() ? name : "Pattern " + String(patternCount));
+        }
+      }
+    }
+    else if(kind == 2)
+    {
+      if(patternCount == 0)
+      {
+        err = "a step before the first [pattern] line";
+        ok = false;
+      }
+      else if(++stepCount > MAX_PATTERN_STEPS)
+      {
+        err = "pattern " + String(patternCount) + " has more than " + String(MAX_PATTERN_STEPS) + " steps";
+        ok = false;
+      }
+      else
+      {
+        if(step.ms == 0)
+        {
+          zeroCount++;
+        }
+        if(steps && (patternCount == want))
+        {
+          steps->push_back(step);
+        }
+      }
+    }
+  }
+  file.close();
+  if(!ok)
+  {
+    err = "line " + String(lineNo) + ": " + err;
+    return false;
+  }
+  if(patternCount == 0)
+  {
+    err = "no [pattern] sections in the file";
+    return false;
+  }
+  if(stepCount == 0)
+  {
+    err = "pattern " + String(patternCount) + " has no steps";
+    return false;
+  }
+  if((zeroCount > 0) && (zeroCount != stepCount))
+  {
+    err = "pattern " + String(patternCount) + ": time 0 (static) has to be on every step or none";
+    return false;
+  }
+  return true;
+}
+// ---- /lights page: what's showing, a button per pattern, upload/download the setup file
+const char LIGHTS_PAGE[] PROGMEM = R"rawliteral(<!DOCTYPE html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{NAME}} lights</title>
+<style>
+body{font-family:sans-serif;max-width:32em;margin:1em auto;padding:0 1em}
+button,input{font-size:1.1em}
+.list button{display:block;width:100%;text-align:left;margin:.3em 0;padding:.5em;border:2px solid #888;border-radius:.4em;background:#eee}
+.list button.on{background:#fd4;border-color:#a80;font-weight:bold}
+.note{color:#555;font-size:.9em}
+</style></head><body>
+<h2>{{NAME}} {{VERSION}}</h2>
+<p>Showing: <b id="state">{{STATE}}</b></p>
+<h3>Patterns</h3>
+<div class="list" id="list">{{LIST}}</div>
+<p class="note">openHAB picks the same list over MQTT: send the number (or the name) to
+<code>Stair_Lights/Pattern</code>. 0 = the solid colour from the colour and brightness topics.</p>
+<h3>Setup file</h3>
+<p>{{INFO}}</p>
+<form id="upform"><input type="file" id="patfile" accept=".txt,text/plain" required>
+<p><button type="submit">Upload setup file</button></p></form>
+<p id="upmsg"></p>
+<p class="note">Make the file with StairLightsSetup (File &gt; Export setup file). A file with an
+error is turned down and the current one stays.</p>
+<p><a href="/patterns.txt">Download current setup file</a> &middot; <a href="/">Settings</a> &middot; <a href="/update">Firmware update</a></p>
+<script>
+function $(id){return document.getElementById(id);}
+var current={{CURRENT}};
+function mark(){document.querySelectorAll('#list button').forEach(function(b){b.classList.toggle('on',+b.dataset.n==current);});}
+mark();
+document.querySelectorAll('#list button').forEach(function(b){
+ b.addEventListener('click',function(){
+  fetch('/select',{method:'POST',body:new URLSearchParams({n:b.dataset.n})}).then(function(r){return r.text();})
+   .then(function(t){current=+b.dataset.n;mark();$('state').textContent=t;});
+ });
+});
+function poll(){
+ fetch('/lightstatus').then(function(r){return r.json();})
+  .then(function(s){$('state').textContent=s.state;current=s.current;mark();})
+  .catch(function(){$('state').textContent='not responding';})
+  .then(function(){setTimeout(poll,2000);});
+}
+setTimeout(poll,2000);
+$('upform').addEventListener('submit',function(e){
+ e.preventDefault();
+ var f=$('patfile').files[0];if(!f)return;
+ var d=new FormData();d.append('file',f,f.name);
+ $('upmsg').textContent='Uploading...';
+ fetch('/patterns',{method:'POST',body:d}).then(function(r){return r.text().then(function(t){return [r.ok,t];});})
+  .then(function(a){$('upmsg').textContent=(a[0]?'':'Not used: ')+a[1];if(a[0])setTimeout(function(){location.reload();},1500);})
+  .catch(function(){$('upmsg').textContent='Upload failed';});
+});
+</script></body></html>)rawliteral";
+String HtmlEscape(const String &text)
+{
+  String out;
+  for(size_t idx = 0; idx < text.length(); idx++)
+  {
+    char ch = text[idx];
+    if(ch == '&') out += "&amp;";
+    else if(ch == '<') out += "&lt;";
+    else if(ch == '>') out += "&gt;";
+    else if(ch == '"') out += "&quot;";
+    else out += ch;
+  }
+  return out;
+}
+void LightsWebSetup()
+{
+  server.on("/lights", HTTP_GET, [](AsyncWebServerRequest *request)
+  {
+    xSemaphoreTake(fileMutex, portMAX_DELAY);
+    std::vector<String> names = patternNames;
+    xSemaphoreGive(fileMutex);
+    String list = "<button type=\"button\" data-n=\"0\">0. Solid colour (from openHAB)</button>";
+    for(size_t idx = 0; idx < names.size(); idx++)
+    {
+      list += "<button type=\"button\" data-n=\"" + String(idx + 1) + "\">" + String(idx + 1) + ". " + HtmlEscape(names[idx]) + "</button>";
+    }
+    String info = names.size() ? String(names.size()) + " pattern" + (names.size() == 1 ? "" : "s") + " in the setup file."
+                               : String("No setup file uploaded yet - only the solid colour.");
+    String page = FPSTR(LIGHTS_PAGE);
+    page.replace("{{NAME}}", HtmlEscape(WIFI_HOSTNAME));
+    page.replace("{{VERSION}}", FW_VERSION);
+    page.replace("{{STATE}}", HtmlEscape(LightsStateString()));
+    page.replace("{{LIST}}", list);
+    page.replace("{{INFO}}", info);
+    page.replace("{{CURRENT}}", String((int)requestedPattern));
+    request->send(200, "text/html", page);
+  });
+  server.on("/lightstatus", HTTP_GET, [](AsyncWebServerRequest *request)
+  {
+    String state = LightsStateString();
+    state.replace("\\", "\\\\");
+    state.replace("\"", "\\\"");
+    request->send(200, "application/json", "{\"state\":\"" + state + "\",\"current\":" + String((int)requestedPattern) + "}");
+  });
+  server.on("/select", HTTP_POST, [](AsyncWebServerRequest *request)
+  {
+    int number = request->hasParam("n", true) ? FindPattern(request->getParam("n", true)->value()) : -1;
+    if(number < 0)
+    {
+      request->send(400, "text/plain", "no such pattern");
+      return;
+    }
+    patternVal = number;
+    SelectPattern(number);
+    request->send(200, "text/plain", (number == 0) ? String("solid colour") : "pattern " + String(number));
+  });
+  // setup file upload: streamed into PATTERN_UPLOAD_FILE (PatternUploadChunk), checked, then it
+  // replaces PATTERN_FILE. A bad file changes nothing
+  server.on("/patterns", HTTP_POST, [](AsyncWebServerRequest *request)
+  {
+    if(patternUploadFile)
+    {
+      patternUploadFile.close();
+    }
+    if(patternUploadTooBig)
+    {
+      LittleFS.remove(PATTERN_UPLOAD_FILE);
+      request->send(400, "text/plain", "file is bigger than " + String(MAX_PATTERN_FILE_BYTES) + " bytes");
+      return;
+    }
+    std::vector<String> names;
+    String err;
+    if(!LittleFS.exists(PATTERN_UPLOAD_FILE) || !ScanPatternFile(PATTERN_UPLOAD_FILE, &names, 0, nullptr, err))
+    {
+      LittleFS.remove(PATTERN_UPLOAD_FILE);
+      request->send(400, "text/plain", err.length() ? err : String("no file received"));
+      return;
+    }
+    xSemaphoreTake(fileMutex, portMAX_DELAY);
+    LittleFS.remove(PATTERN_FILE);
+    bool saved = LittleFS.rename(PATTERN_UPLOAD_FILE, PATTERN_FILE);
+    if(saved)
+    {
+      patternNames = names;
+    }
+    xSemaphoreGive(fileMutex);
+    if(!saved)
+    {
+      request->send(500, "text/plain", "couldn't save the file to flash");
+      return;
+    }
+    // a pattern number past the new list's end falls back to the solid colour
+    if(requestedPattern > (int)names.size())
+    {
+      SelectPattern(0);
+    }
+    patternReload = true;
+    publishNames = true;
+    #ifdef DEBUG_VERBOSE
+      Serial.printf("[Patterns] uploaded, %u patterns\n", (unsigned)names.size());
+    #endif
+    request->send(200, "text/plain", "Saved - " + String(names.size()) + " pattern" + (names.size() == 1 ? "" : "s") + ".");
+  }, PatternUploadChunk);
+  server.on("/patterns.txt", HTTP_GET, [](AsyncWebServerRequest *request)
+  {
+    if(!LittleFS.exists(PATTERN_FILE))
+    {
+      request->send(404, "text/plain", "no setup file uploaded yet");
+      return;
+    }
+    request->send(LittleFS, PATTERN_FILE, "text/plain", true);   // true = download
+  });
+}
+// write an uploaded setup file straight to flash - called for each chunk, index = its offset
+void PatternUploadChunk(AsyncWebServerRequest *request, const String &filename, size_t index, uint8_t *data, size_t len, bool final)
+{
+  if(index == 0)
+  {
+    patternUploadTooBig = false;
+    if(patternUploadFile)
+    {
+      patternUploadFile.close();
+    }
+    patternUploadFile = LittleFS.open(PATTERN_UPLOAD_FILE, "w");
+  }
+  if(patternUploadTooBig || (index + len > MAX_PATTERN_FILE_BYTES))
+  {
+    patternUploadTooBig = true;
+    return;
+  }
+  if(patternUploadFile)
+  {
+    patternUploadFile.write(data, len);
+  }
+  if(final && patternUploadFile)
+  {
+    patternUploadFile.close();
+  }
 }
