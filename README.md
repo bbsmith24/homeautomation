@@ -19,7 +19,7 @@ ESP32 firmware for my MQTT home-automation devices, built with PlatformIO in VS 
 
 All the firmware projects except LightDriverCode share the same MQTT_Minimal framework (`include/MQTT_Minimal.h` and the WiFi/MQTT/setup code in `src/main.cpp`):
 
-- Connects to WiFi and an MQTT broker; reports to OpenHAB over MQTT.
+- Connects to WiFi and an MQTT broker; reports to OpenHAB over MQTT. The openHAB side is in [openHAB/](openHAB/README.md).
 - If WiFi fails for 60 s or MQTT for 2 min, starts a setup access point named after the device's hostname at `192.168.42.1`. Joining it opens the setup page automatically (captive portal).
 - The setup page saves WiFi/MQTT/time-zone settings to LittleFS; passwords are never shown, and leaving one blank keeps it.
 - Over-the-air updates at `http://<device-ip>/update` (ElegantOTA).
@@ -77,6 +77,8 @@ The SX1509 outputs sink the inputs of active-low 5 V relay modules. Each relay c
 
 ## StairLights_V5: powering the LED strip
 
+The stair lights' openHAB things, items, pattern-list rule and sitemap are in [openHAB/](openHAB/README.md#stair-lights-stairlights_v5).
+
 `StairLights_V5` drives a 14-pixel WS2812 strip (`NUMPIXELS` in `include/StairLights_V5.h`) from GPIO 25 (`NEO_PIN`, D2 on the FireBeetle). Each pixel draws up to about 60 mA at full white and full brightness, so the strip can draw about 0.85 A, plus up to about 0.5 A for the ESP32 during WiFi bursts.
 
 **Don't run the strip from the FireBeetle's 5V/VCC pin.** That current would come in through the board's USB connector and its protection parts, and the 5 V sags. Symptoms are wrong or flickering colours at high brightness, or the ESP32 resetting when the strip goes bright. As with the ChristmasLights relays, a bigger USB power supply doesn't fix this.
@@ -99,7 +101,7 @@ GPIO 25 (D2) ---[ 330 ohm ]--- strip DIN
 
 ## MQTT broker: Raspberry Pi (openHABian)
 
-The broker is Mosquitto on the openHABian Raspberry Pi, which also runs OpenHAB.
+The broker is Mosquitto on the openHABian Raspberry Pi, which also runs OpenHAB. The openHAB configuration files for the controllers are in [openHAB/](openHAB/README.md).
 
 | Setting | Value |
 |---|---|
@@ -172,7 +174,7 @@ Then reserve a fixed address for the Pi's MAC address in the router's settings. 
 
 **If the Pi's address changes,** also update the MQTT server address:
 - on each controller's setup page, or in `secrets.h` before reflashing
-- anywhere OpenHAB refers to the broker by IP
+- anywhere OpenHAB refers to the broker by IP (the MQTT broker Thing; the files in [openHAB/](openHAB/README.md) only refer to it by its UID, so they don't change)
 
 ### Testing the broker from a PC
 - **TCP reachability (PowerShell):** `Test-NetConnection 192.168.4.45 -Port 1883` should report `TcpTestSucceeded : True`.
