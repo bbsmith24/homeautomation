@@ -20,7 +20,7 @@ ESP32 firmware for my MQTT home-automation devices, built with PlatformIO in VS 
 All the firmware projects except LightDriverCode share the same MQTT_Minimal framework (`include/MQTT_Minimal.h` and the WiFi/MQTT/setup code in `src/main.cpp`):
 
 - Connects to WiFi and an MQTT broker; reports to OpenHAB over MQTT. The openHAB side is in [openHAB/](openHAB/README.md).
-- If WiFi fails for 60 s or MQTT for 2 min, starts a setup access point named after the device's hostname at `192.168.42.1`. Joining it opens the setup page automatically (captive portal).
+- If WiFi fails for 60 s or MQTT for 2 min, starts a setup access point named after the device's hostname at `192.168.42.99` (`192.168.42.1` for StairLights_V5 and SumpMonitor_V5; `apIP` in each project's header). Joining it opens the setup page automatically (captive portal).
 - The setup page saves WiFi/MQTT/time-zone settings to LittleFS; passwords are never shown, and leaving one blank keeps it.
 - Over-the-air updates at `http://<device-ip>/update` (ElegantOTA).
 
