@@ -14,7 +14,7 @@
 #endif
 // WiFi
 // firmware version shown on the setup page - bump when releasing
-#define FW_VERSION "5.1.0"
+#define FW_VERSION "5.2.0"
 String WIFI_HOSTNAME = "SUMP-MONITOR";
 String WIFI_SSID     = SECRET_WIFI_SSID;
 String WIFI_PASSWORD = SECRET_WIFI_PASSWORD;
@@ -77,6 +77,11 @@ float cycleTimes[3] = {0.0, 0.0, 0.0};        // elapsed time for each cycle
 
 bool neverUpdated = true;
 unsigned long lastUpdate = 0;
+// the floats are read every MQTT_REPORT_INTERVAL_MS whether or not WiFi/MQTT is up (CheckFloats()).
+// A change while MQTT is down sets publishPending; everything is published once MQTT is back,
+// and on every (re)connect so openHAB catches up
+bool publishPending = false;
+bool mqttWasConnected = false;
 
 #define LOW_DETECT_PIN 12
 #define MID_DETECT_PIN 14

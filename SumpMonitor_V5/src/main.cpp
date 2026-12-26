@@ -58,6 +58,7 @@ void LowPower_Release();
 void LowPower_Idle();
 void SetupSensors();
 bool ReadSensors();
+void CheckFloats();
 
 long lastMsg = 0;
 char msg[50];
@@ -251,11 +252,14 @@ void loop()
   if(millis() - lastMillis > MQTT_REPORT_INTERVAL_MS)
   {
     lastMillis = millis();
-    // check wifi
+    // the floats first - the water level and pump cycle timing don't depend on WiFi or MQTT
+    CheckFloats();
+    // check wifi (CheckFloats() also runs while it waits for a reconnect)
     WiFi_Setup();
-    // nothing happens in AP mode, return
+    // no MQTT in AP mode - keep reading the floats, publish once back on the network
     if(connectMode == AP)
     {
+      mqttWasConnected = false;
       return;
     }
     // check MQTT
@@ -263,24 +267,27 @@ void loop()
     {
       // update local time
       UpdateLocalTime();
-      // if a sensor changed, publish everything
-      if(ReadSensors())
+      // a change since the last publish (maybe while MQTT was down), or MQTT just came back -
+      // publish everything
+      if(publishPending || !mqttWasConnected)
       {
         published_payload[PUBLISH_TIME] = localTimeStr;
         MQTT_Publish();
+        publishPending = false;
         lastTimeMillis = millis();
       }
       // publish time only
-      else
+      else if(millis() - lastTimeMillis > MQTT_TIMEREPORT_INTERVAL_MS)
       {
-        // publish time only
-        if(millis() - lastTimeMillis > MQTT_TIMEREPORT_INTERVAL_MS)
-        {
-          lastTimeMillis = millis();
-          published_payload[PUBLISH_TIME] = localTimeStr;
-          MQTT_Publish(PUBLISH_TIME);
-        }
+        lastTimeMillis = millis();
+        published_payload[PUBLISH_TIME] = localTimeStr;
+        MQTT_Publish(PUBLISH_TIME);
       }
+      mqttWasConnected = true;
+    }
+    else
+    {
+      mqttWasConnected = false;
     }
   }
   ElegantOTA.loop();
@@ -362,6 +369,8 @@ void WiFi_Setup()
       WiFi.reconnect();
     }
     attemptCount++;
+    // this loop can run for WIFI_CONNECT_TIMEOUT_MS - keep watching the water meanwhile
+    CheckFloats();
     WiFi.waitForConnectResult(WIFI_RETRY);
     // waitForConnectResult() returns early for some failures (e.g. SSID not found) - don't spin
     if(WiFi.status() != WL_CONNECTED)
@@ -1197,6 +1206,14 @@ void SetupSensors()
   pinMode(LOW_DETECT_PIN, INPUT_PULLUP);
   pinMode(MID_DETECT_PIN, INPUT_PULLUP);
   pinMode(HIGH_DETECT_PIN, INPUT_PULLUP);
+}
+// read the floats whatever the connection state; a change is published when MQTT is next up
+void CheckFloats()
+{
+  if(ReadSensors())
+  {
+    publishPending = true;
+  }
 }
 // read sensors
 bool ReadSensors()

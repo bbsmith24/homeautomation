@@ -65,11 +65,17 @@ Everything is published from the controller; it subscribes to nothing.
 | `Sump_Pump/LastUpdate` | its local time |
 | `Sump_Pump/BootTime` | when it started |
 
-All the topics are published on every state change. Otherwise only `LastUpdate` goes out, at most
-once a minute.
+All the topics are published on every state change, and each time MQTT connects or reconnects.
+Otherwise only `LastUpdate` goes out, at most once a minute.
 
-The floats are only read while MQTT is connected. With the broker down, the OLED's water level stops
-updating and pump cycles aren't timed until it reconnects.
+The floats are read every 2 s whether or not WiFi and MQTT are up, including while it waits for WiFi
+and in setup mode, so the OLED stays current and pump cycles keep being timed. A change while MQTT is
+down is published when it's back. Only the latest values go out: if two main cycles finish during an
+outage, openHAB gets the time of the second one.
+
+After 2 min without MQTT the controller switches to its setup access point, and from there it
+restarts every 5 min to try WiFi again. A restart loses any cycle in progress, so a cycle that spans a
+restart isn't timed.
 
 ## OLED
 
