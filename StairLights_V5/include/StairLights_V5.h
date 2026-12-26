@@ -13,7 +13,7 @@
   #error "include/secrets.h is missing - copy include/secrets.example.h to include/secrets.h and fill in your WiFi/MQTT settings"
 #endif
 // firmware version shown on the setup page - bump when releasing
-#define FW_VERSION "5.2.1"
+#define FW_VERSION "5.3.0"
 // WiFi
 String WIFI_HOSTNAME = "STAIR-LIGHTS";
 String WIFI_SSID     = SECRET_WIFI_SSID;
@@ -52,15 +52,22 @@ String subscribed_topic[MAX_SUBSCRIBE] =  { "Stair_Lights/RedVal",
 #define MAX_PUBLISH 4
 // add defines here to avoid remembering what the index means - optional
 #define PUBLISH_TIME 0
-#define PUBLISH_ADD_PATTERN_NAME 1
+#define PUBLISH_PATTERN_LIST 1
 #define PUBLISH_REQUEST_SETTINGS 2
 #define BOOT_TIME 3
 
+// PatternList: the whole selection list in one message, in openHAB's command description
+// format - "0=Solid colour,1=Chase up,2=Hold amber". Retained, so openHAB gets it again
+// after a restart; sent on each MQTT connect and after a setup file upload.
 String published_topic[MAX_PUBLISH] = { "Stair_Lights/LastUpdate",
-                                        "Stair_Lights/AddPatternName",
+                                        "Stair_Lights/PatternList",
                                         "Stair_Lights/RequestSettings",
                                         "Stair_Lights/BootTime" };
+bool published_retained[MAX_PUBLISH] = { false, true, false, false };
 String published_payload[MAX_PUBLISH];
+// PubSubClient's default 256 byte packet is too small for 32 names of 32 characters
+// (about 1200 bytes); this covers the list plus topic and header
+#define MQTT_BUFFER_BYTES 1536
 
 // device specific
 // works with the Freenove library, may work with adafruit too
@@ -117,7 +124,7 @@ SemaphoreHandle_t fileMutex = NULL;           // pattern file and patternNames
 volatile int requestedPattern = 0;            // 0 = solid colour, 1.. = pattern
 volatile bool patternReload = false;          // the file changed - ColorChangeTask reloads
 volatile bool saveSelection = false;          // loop() writes requestedPattern to flash
-volatile bool publishNames = false;           // loop() sends the pattern names over MQTT
+volatile bool publishNames = false;           // loop() sends the pattern list over MQTT
 // what the lights show, for OLED line 3 and the /lights page - ColorChangeTask writes it
 portMUX_TYPE lightStatusMux = portMUX_INITIALIZER_UNLOCKED;
 char lightStatus[48] = "";

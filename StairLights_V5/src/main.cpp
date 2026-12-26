@@ -212,6 +212,7 @@ void setup()
   // MQTT client setup
   MQTT_client.setServer(mqtt_server.c_str(), mqtt_port);
   MQTT_client.setCallback(MQTT_Callback);
+  MQTT_client.setBufferSize(MQTT_BUFFER_BYTES);
   #ifdef MQTT_KEEPALIVE_S
     MQTT_client.setKeepAlive(MQTT_KEEPALIVE_S);
   #endif
@@ -432,15 +433,20 @@ void loop()
   if(publishNames && mqtt_connected)
   {
     publishNames = false;
-    // one message per pattern, "number name", for an openHAB selection list
+    // the whole list in one retained message, as openHAB command description options
     xSemaphoreTake(fileMutex, portMAX_DELAY);
     std::vector<String> names = patternNames;
     xSemaphoreGive(fileMutex);
+    String list = "0=Solid colour";
     for(size_t idx = 0; idx < names.size(); idx++)
     {
-      published_payload[PUBLISH_ADD_PATTERN_NAME] = String(idx + 1) + " " + names[idx];
-      MQTT_Publish(PUBLISH_ADD_PATTERN_NAME);
+      String name = names[idx];
+      name.replace(",", " ");   // a comma would split the option list,
+      name.replace("=", " ");   // and = splits number from name
+      list += "," + String(idx + 1) + "=" + name;
     }
+    published_payload[PUBLISH_PATTERN_LIST] = list;
+    MQTT_Publish(PUBLISH_PATTERN_LIST);
   }
   ElegantOTA.loop();
   MQTT_client.loop();
@@ -681,9 +687,10 @@ void MQTT_Publish(int topicID)
     Serial.print("publishing ");
     Serial.println(published_topic[topicID]);
   #endif
-  pubSubResult = MQTT_client.publish(published_topic[topicID].c_str(), 
-                                     published_payload[topicID].c_str(), 
-                                     published_payload[topicID].length());
+  pubSubResult = MQTT_client.publish(published_topic[topicID].c_str(),
+                                     (const uint8_t *)published_payload[topicID].c_str(),
+                                     published_payload[topicID].length(),
+                                     published_retained[topicID]);
   #ifdef DEBUG_VERBOSE
     Serial.print((pubSubResult == 0 ? "FAIL TO PUBLISH Topic: " : "PUBLISHED Topic: "));
     Serial.print(published_topic[topicID]);
@@ -1769,7 +1776,9 @@ button,input{font-size:1.1em}
 <h3>Patterns</h3>
 <div class="list" id="list">{{LIST}}</div>
 <p class="note">openHAB picks the same list over MQTT: send the number (or the name) to
-<code>Stair_Lights/Pattern</code>. 0 = the solid colour from the colour and brightness topics.</p>
+<code>Stair_Lights/Pattern</code>. 0 = the solid colour from the colour and brightness topics.
+The list goes to openHAB on <code>Stair_Lights/PatternList</code> (retained), e.g.
+<code>0=Solid colour,1=Chase up</code>.</p>
 <h3>Setup file</h3>
 <p>{{INFO}}</p>
 <form id="upform"><input type="file" id="patfile" accept=".txt,text/plain" required>
