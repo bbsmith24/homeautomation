@@ -10,12 +10,15 @@ ESP32 firmware for my MQTT home-automation devices, built with PlatformIO in VS 
 | `SlidingDoorLock` | DFRobot FireBeetle ESP32 (`firebeetle32`) | Battery powered (4 AA) servo lock: LOCK/UNLOCK over MQTT, battery voltage |
 | `ChristmasLights` | ESP32 DOIT DevKit V1 | 16 light channels switched through an SX1509 I/O expander (I2C), set over MQTT |
 | `MQTT_Minimal` | ESP32 DOIT DevKit V1 | Starting point for new devices: the framework with no sensors |
+| `LightDriverCode` | ESP32 DOIT DevKit V1 | Standalone ChristmasLights (no MQTT): 16 SX1509 light channels play a stored pattern on a schedule, set up on its own access point at `192.168.42.99` |
+| `LightDriverSetup` | Windows app (.NET 10) | Timeline editor that makes LightDriverCode's pattern file |
+| `StairLightsSetup` | Windows app (.NET 10) | Timeline editor that makes StairLights_V5's pattern setup file (colour, brightness and time per light) |
 
 `openHAB/` holds the openHAB things, items, rules and sitemaps for these controllers (so far the stair lights). See [openHAB/README.md](openHAB/README.md).
 
 `LightDriverMQTT` is not firmware: it's a Windows Forms test app (.NET 10, Visual Studio) that sends ChristmasLights commands. See [ChristmasLights and LightDriverMQTT](#christmaslights-and-lightdrivermqtt).
 
-All the firmware projects share the same MQTT_Minimal framework (`include/MQTT_Minimal.h` and the WiFi/MQTT/setup code in `src/main.cpp`):
+All the firmware projects except LightDriverCode share the same MQTT_Minimal framework (`include/MQTT_Minimal.h` and the WiFi/MQTT/setup code in `src/main.cpp`):
 
 - Connects to WiFi and an MQTT broker; reports to OpenHAB over MQTT.
 - If WiFi fails for 60 s or MQTT for 2 min, starts a setup access point named after the device's hostname at `192.168.42.1`. Joining it opens the setup page automatically (captive portal).
