@@ -15,7 +15,7 @@ ESP32 firmware for my MQTT home-automation devices, built with PlatformIO in VS 
 | `StairLightsSetup` | Windows app (.NET 10) | Timeline editor that makes StairLights_V5's pattern setup file (colour, brightness and time per light). See [StairLightsSetup/README.md](StairLightsSetup/README.md) |
 | `openHAB` | openHABian Raspberry Pi | openHAB things, items, rules and sitemaps for these controllers (so far the stair lights). See [openHAB/README.md](openHAB/README.md) |
 
-`LightDriverMQTT` is not firmware: it's a Windows Forms test app (.NET 10, Visual Studio) that sends ChristmasLights commands. See [ChristmasLights and LightDriverMQTT](#christmaslights-and-lightdrivermqtt).
+`LightDriverMQTT` is not firmware: it's a Windows Forms test app (.NET 10, Visual Studio) that sends ChristmasLights commands. See [ChristmasLights and LightDriverMQTT](#christmaslights-and-lightdrivermqtt) and [LightDriverMQTT/README.md](LightDriverMQTT/README.md).
 
 All the firmware projects except LightDriverCode share the same MQTT_Minimal framework (`include/MQTT_Minimal.h` and the WiFi/MQTT/setup code in `src/main.cpp`):
 
@@ -74,6 +74,8 @@ The SX1509 outputs sink the inputs of active-low 5 V relay modules. Each relay c
 `LightDriverMQTT` publishes those commands from a PC. It connects to the broker, reconnects automatically, can run a built-in test pattern on a timer, and can publish a pattern you type in. To build it:
 1. Copy `LightDriverMQTT/LightDriverMQTT/Secrets.example.cs` to `Secrets.cs` in the same folder and fill in the broker address, port, user and password. `Secrets.cs` is git-ignored.
 2. Open `LightDriverMQTT/LightDriverMQTT.slnx` in Visual Studio and run it.
+
+See [LightDriverMQTT/README.md](LightDriverMQTT/README.md) for its controls and test pattern.
 
 ## StairLights_V5: powering the LED strip
 
