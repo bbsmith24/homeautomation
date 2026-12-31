@@ -20,12 +20,12 @@ controller's solid colour.
 - Click a bar to select it: the toolbar shows its colour, and changing the toolbar colour or brightness changes it.
 - With a bar selected, type how long it's on in seconds (like `2.5`), then Enter; Esc cancels. Left, Right or Backspace edits the present time instead of replacing it, and while the time is open Delete deletes a digit, not the bar. The bar keeps its start and can't run into the light's next on-time.
 - Ctrl+click bars to select several: right-click one of them, or use the toolbar, Delete or a typed time, to change them all.
-- Drag along the time ruler to select columns (Shift+click stretches them), then right-click them to copy and insert them to the left or right. Everything after them moves later and the pattern gets longer.
+- Drag along a pattern's header row to select columns in it, or along the time ruler for the current pattern (Shift+click stretches them), then right-click them to copy and insert them to the left or right. Everything after them moves later and the pattern gets longer.
 - To insert columns somewhere else, copy them (Ctrl+C), select columns there - in another pattern too - and insert to the right (Ctrl+V) or left (Ctrl+Shift+V).
 - On-times on the same light that touch and have the same colour and brightness become one. After a brightness change that happens when you leave the Brightness box.
 - Double-click a bar to pick its colour; press Delete or right-click it to remove it.
 - Double-click a light's or pattern's name to rename it. Light names are shared by all patterns.
-- Ctrl+wheel zooms, Shift+wheel scrolls sideways.
+- Ctrl+wheel zooms, Shift+wheel scrolls sideways. **Fit** (Ctrl+0) shows the longest pattern from start to end.
 - Play (F5) previews the current pattern: the names on the left show each light's colour.
 - The Patterns menu adds, duplicates (Ctrl+D), renames (F2), removes and reorders patterns.
 

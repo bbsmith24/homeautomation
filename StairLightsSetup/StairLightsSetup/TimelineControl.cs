@@ -9,8 +9,8 @@ namespace StairLightsSetup;
 // move it (up or down onto another light too), drag either end to change its length. Clicking a
 // bar selects it and shows its colour in the toolbar; changing the toolbar colour then changes the
 // bar, and typing a number sets how long it's on, in seconds. Ctrl+click selects several bars.
-// Drag along the time ruler to select columns (a slice of time, for every light in the pattern) to
-// copy and insert. Double-click a name to rename it; right-click for more. Every pattern has its own length.
+// Drag along a pattern's header row (or the time ruler, for the current pattern) to select columns (a
+// slice of time, for every light in the pattern) to copy and insert. Double-click a name to rename it; right-click for more. Every pattern has its own length.
 internal sealed class TimelineControl : Control
 {
     // sizes at 96 dpi
@@ -19,7 +19,7 @@ internal sealed class TimelineControl : Control
     private const int RowHeightBase = 24;
     private const int GroupHeightBase = 26;
     private const int EdgeGripBase = 5;
-    private const double MinPxPerStep = 0.5;
+    private const double MinPxPerStep = 0.02;   // an hour, the longest pattern, still fits
     private const double MaxPxPerStep = 80;
 
     private enum RowKind { Group, Light }
@@ -185,9 +185,10 @@ internal sealed class TimelineControl : Control
 
     public void Zoom(double factor) => ZoomAt(factor, NameWidth + (ViewRight - NameWidth) / 2);
 
+    // show the longest pattern from start to end
     public void ZoomToFit()
     {
-        double steps = project.Patterns[currentPattern].LengthMs / (double)Project.StepMs;
+        double steps = LongestMs / (double)Project.StepMs;
         pxPerStep = Math.Clamp((ViewRight - NameWidth - S(20)) / steps, MinPxPerStep, MaxPxPerStep);
         UpdateScrollbars();
         SetScrollX(0);
@@ -244,10 +245,11 @@ internal sealed class TimelineControl : Control
         Invalidate();
     }
 
+    private int LongestMs => project.Patterns.Count > 0 ? project.Patterns.Max(p => p.LengthMs) : StairPattern.MinLengthMs;
+
     private void UpdateScrollbars()
     {
-        int longest = project.Patterns.Count > 0 ? project.Patterns.Max(p => p.LengthMs) : StairPattern.MinLengthMs;
-        int contentWidth = (int)Math.Ceiling(longest / (double)Project.StepMs * pxPerStep) + S(60);
+        int contentWidth = (int)Math.Ceiling(LongestMs / (double)Project.StepMs * pxPerStep) + S(60);
         Configure(hScroll, contentWidth, ViewRight - NameWidth, S(20));
         Configure(vScroll, contentHeight + S(10), ViewBottom - RulerHeight, S(RowHeightBase));
     }
@@ -446,7 +448,7 @@ internal sealed class TimelineControl : Control
         Invalidate();
     }
 
-    // press on the ruler: start selecting there, or stretch the present selection to there
+    // start selecting there, or stretch the present selection to there
     private bool StartColumns(int x, bool extend)
     {
         var pattern = project.Patterns[currentPattern];
@@ -464,6 +466,26 @@ internal sealed class TimelineControl : Control
         }
         SelectColumnsTo(ms);
         return true;
+    }
+
+    // mouse down on the ruler or the current pattern's header row: a left drag selects columns. A
+    // right-click outside the selected ones selects the one under it, for the menu
+    private void PressColumns(MouseEventArgs e)
+    {
+        if (e.Button == MouseButtons.Left)
+        {
+            if (StartColumns(e.X, extend: (ModifierKeys & Keys.Shift) != 0))
+            {
+                drag = DragMode.Columns;
+                dragMouse = e.Location;
+                Capture = true;
+                autoScroll.Start();
+            }
+        }
+        else if (e.Button == MouseButtons.Right && !InColumns(e.X))
+        {
+            StartColumns(e.X, extend: false);
+        }
     }
 
     private void CopyColumns()
@@ -817,21 +839,7 @@ internal sealed class TimelineControl : Control
         Focus();
         if (OnRuler(e.Location))
         {
-            // a right-click outside the selected columns selects the one under it, for the menu
-            if (e.Button == MouseButtons.Left)
-            {
-                if (StartColumns(e.X, extend: (ModifierKeys & Keys.Shift) != 0))
-                {
-                    drag = DragMode.Columns;
-                    dragMouse = e.Location;
-                    Capture = true;
-                    autoScroll.Start();
-                }
-            }
-            else if (e.Button == MouseButtons.Right && !InColumns(e.X))
-            {
-                StartColumns(e.X, extend: false);
-            }
+            PressColumns(e);
             return;
         }
         var row = RowAt(e.Y);
@@ -843,6 +851,11 @@ internal sealed class TimelineControl : Control
         if (e.Button == MouseButtons.Left && OnStaticBox(row, e.Location))
         {
             StaticToggleRequested?.Invoke(row.Pattern);
+            return;
+        }
+        if (row.Kind == RowKind.Group && e.X >= NameWidth)
+        {
+            PressColumns(e);
             return;
         }
         if (e.Button != MouseButtons.Left || row.Kind != RowKind.Light || e.X < NameWidth)
@@ -1059,6 +1072,10 @@ internal sealed class TimelineControl : Control
                 text = $"{LightTitle(row.Pattern, row.Light)}   {FormatTime(ms)}" +
                        (bar != null ? $"   {BarText(bar)}" : "");
             }
+            else
+            {
+                text = $"{project.Patterns[row.Pattern].Name}   {FormatTime(ms)} - drag along this row to select columns, right-click to copy and insert them";
+            }
         }
         else if (row != null && row.Kind == RowKind.Light && p.X < NameWidth)
         {
@@ -1116,8 +1133,9 @@ internal sealed class TimelineControl : Control
         }
         if (row.Kind == RowKind.Group)
         {
-            // a quick second click on the checkbox is just another toggle, not a rename
-            if (!OnStaticBox(row, e.Location))
+            // a quick second click on the checkbox is just another toggle, not a rename, and past the
+            // name it's selecting columns
+            if (e.X < NameWidth && !OnStaticBox(row, e.Location))
             {
                 RenamePatternRequested?.Invoke(row.Pattern);
             }
@@ -1319,7 +1337,7 @@ internal sealed class TimelineControl : Control
         g.Clear(BackColor);
         int t0 = Math.Max(0, SnapFloor(XToMs(nameW)));
         int t1 = (int)Math.Ceiling(XToMs(right));
-        int gridStep = pxPerStep >= 5 ? Project.StepMs : pxPerStep * 10 >= 6 ? 1000 : 10000;
+        int gridStep = pxPerStep >= 5 ? Project.StepMs : pxPerStep * 10 >= 6 ? 1000 : pxPerStep * 100 >= 6 ? 10000 : 60000;
 
         // ---- rows, grid and bars
         g.SetClip(Rectangle.FromLTRB(nameW, rulerH, right, bottom));
