@@ -28,6 +28,9 @@ public sealed class ColorBar
 
     private int Scale(int value) => (value * Brightness + 127) / 255;
 
+    // the same colour and brightness at another time
+    public ColorBar With(int startMs, int endMs) => new() { StartMs = startMs, EndMs = endMs, Color = Color, Brightness = Brightness };
+
     public bool SameLook(ColorBar other) => Rgb.ToArgb() == other.Rgb.ToArgb() && Brightness == other.Brightness;
 
     public static Color? ParseColor(string? text)
@@ -53,6 +56,13 @@ public sealed class StairLight
     public ColorBar? BarAt(int ms) => Bars.FirstOrDefault(b => b.StartMs <= ms && ms < b.EndMs);
 
     public void SortBars() => Bars.Sort((a, b) => a.StartMs.CompareTo(b.StartMs));
+}
+
+// a slice of time copied from a pattern: each light's on-times in it, counted from its start
+public sealed record CopiedColumns(int LengthMs, List<List<CopiedColumns.Piece>> Lights)
+{
+    // CutStart/CutEnd: the on-time carried on past that end of the slice
+    public sealed record Piece(ColorBar Bar, bool CutStart, bool CutEnd);
 }
 
 // one pattern - the controller plays it in a loop when it's selected (over MQTT or its /lights page)
@@ -83,6 +93,66 @@ public sealed class StairPattern
     {
         LengthMs = Math.Clamp(ms, MinLengthMs, MaxLengthMs);
         ClipBars();
+    }
+
+    // the lights' colours from fromMs up to toMs, to insert somewhere else
+    public CopiedColumns CopyColumns(int fromMs, int toMs) =>
+        new(toMs - fromMs, Lights.Select(light => light.Bars
+            .Where(b => b.StartMs < toMs && b.EndMs > fromMs)
+            .Select(b => new CopiedColumns.Piece(
+                b.With(Math.Max(b.StartMs, fromMs) - fromMs, Math.Min(b.EndMs, toMs) - fromMs),
+                b.StartMs < fromMs, b.EndMs > toMs))
+            .ToList()).ToList());
+
+    // put copied columns in at atMs. Everything from there on moves later and the pattern gets that
+    // much longer. An on-time that runs across atMs is split around them
+    public void InsertColumns(CopiedColumns columns, int atMs)
+    {
+        for (int idx = 0; idx < Lights.Count; idx++)
+        {
+            var result = new List<ColorBar>();
+            ColorBar? before = null, after = null;   // the two halves of a split on-time
+            foreach (var bar in Lights[idx].Bars)
+            {
+                if (bar.EndMs <= atMs)
+                {
+                    result.Add(bar);
+                }
+                else if (bar.StartMs >= atMs)
+                {
+                    result.Add(bar.With(bar.StartMs + columns.LengthMs, bar.EndMs + columns.LengthMs));
+                }
+                else
+                {
+                    before = bar.With(bar.StartMs, atMs);
+                    after = bar.With(atMs + columns.LengthMs, bar.EndMs + columns.LengthMs);
+                    result.Add(before);
+                    result.Add(after);
+                }
+            }
+            foreach (var piece in idx < columns.Lights.Count ? columns.Lights[idx] : new())
+            {
+                var added = piece.Bar.With(piece.Bar.StartMs + atMs, piece.Bar.EndMs + atMs);
+                // where an on-time was cut, join it up again if both sides look the same. On-times
+                // that only touch stay separate
+                var left = result.FirstOrDefault(b => b.EndMs == added.StartMs && b.SameLook(added));
+                if (left != null && added.StartMs == atMs && (piece.CutStart || ReferenceEquals(left, before)))
+                {
+                    result.Remove(left);
+                    added.StartMs = left.StartMs;
+                }
+                var right = result.FirstOrDefault(b => b.StartMs == added.EndMs && b.SameLook(added));
+                if (right != null && added.EndMs == atMs + columns.LengthMs && (piece.CutEnd || ReferenceEquals(right, after)))
+                {
+                    result.Remove(right);
+                    added.EndMs = right.EndMs;
+                }
+                result.Add(added);
+            }
+            Lights[idx].Bars = result;
+            Lights[idx].SortBars();
+        }
+        LengthMs += columns.LengthMs;
     }
 
     public void ClipBars()

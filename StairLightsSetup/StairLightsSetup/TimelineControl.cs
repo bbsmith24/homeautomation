@@ -9,7 +9,8 @@ namespace StairLightsSetup;
 // move it (up or down onto another light too), drag either end to change its length. Clicking a
 // bar selects it and shows its colour in the toolbar; changing the toolbar colour then changes the
 // bar, and typing a number sets how long it's on, in seconds. Ctrl+click selects several bars.
-// Double-click a name to rename it; right-click for more. Every pattern has its own length.
+// Drag along the time ruler to select columns (a slice of time, for every light in the pattern) to
+// copy and insert. Double-click a name to rename it; right-click for more. Every pattern has its own length.
 internal sealed class TimelineControl : Control
 {
     // sizes at 96 dpi
@@ -25,7 +26,7 @@ internal sealed class TimelineControl : Control
 
     private sealed record Row(RowKind Kind, int Pattern, int Light, int Top, int Height);
 
-    private enum DragMode { None, Create, Move, ResizeStart, ResizeEnd }
+    private enum DragMode { None, Create, Move, ResizeStart, ResizeEnd, Columns }
 
     private readonly HScrollBar hScroll = new() { Dock = DockStyle.Bottom };
     private readonly VScrollBar vScroll = new() { Dock = DockStyle.Right };
@@ -52,6 +53,11 @@ internal sealed class TimelineControl : Control
     private ColorBar? selectedBar;
     // every selected bar (Ctrl+click adds or removes one) - selectedBar is the last one clicked
     private readonly List<ColorBar> selectedBars = new();
+
+    // the selected columns: from colLo up to colHi in colPattern (null = none)
+    private StairPattern? colPattern;
+    private int colAnchor, colLo, colHi;
+    private CopiedColumns? copiedColumns;
 
     // open over the selected bar while its on-time is typed
     private readonly TimeBox timeBox = new() { Visible = false };
@@ -412,6 +418,98 @@ internal sealed class TimelineControl : Control
         return best;
     }
 
+    // ------------------------------------------------------------------ columns
+
+    // selected columns only count in the pattern they were selected in (undo makes new patterns)
+    private bool HasColumns => colPattern != null && currentPattern < project.Patterns.Count &&
+                               ReferenceEquals(colPattern, project.Patterns[currentPattern]) && colHi <= colPattern.LengthMs;
+
+    private bool OnRuler(Point p) => p.Y < RulerHeight && p.X >= NameWidth && p.X < ViewRight;
+
+    private bool InColumns(int x) => HasColumns && XToMs(x) >= colLo && XToMs(x) < colHi;
+
+    private void ClearColumns()
+    {
+        colPattern = null;
+        Invalidate();
+    }
+
+    // select from the anchor's step to the one at ms, whichever way round
+    private void SelectColumnsTo(double ms)
+    {
+        int length = colPattern!.LengthMs;
+        int at = Math.Clamp(SnapFloor(ms), 0, SnapFloor(length - 1));
+        colLo = Math.Min(colAnchor, at);
+        colHi = Math.Min(length, Math.Max(colAnchor, at) + Project.StepMs);
+        HoverText?.Invoke($"Columns {FormatTime(colLo)} to {FormatTime(colHi)} ({FormatTime(colHi - colLo)}) - right-click to copy and insert");
+        Invalidate();
+    }
+
+    // press on the ruler: start selecting there, or stretch the present selection to there
+    private bool StartColumns(int x, bool extend)
+    {
+        var pattern = project.Patterns[currentPattern];
+        double ms = XToMs(x);
+        if (ms >= pattern.LengthMs)
+        {
+            ClearColumns();
+            return false;
+        }
+        Select(null, null);
+        if (!extend || !HasColumns)
+        {
+            colPattern = pattern;
+            colAnchor = Math.Max(0, SnapFloor(ms));
+        }
+        SelectColumnsTo(ms);
+        return true;
+    }
+
+    private void CopyColumns()
+    {
+        if (HasColumns)
+        {
+            copiedColumns = colPattern!.CopyColumns(colLo, colHi);
+            HoverText?.Invoke($"Copied {FormatTime(colHi - colLo)} of columns");
+        }
+    }
+
+    // put the copied columns in on one side of the selected ones, and select what was put in
+    private void InsertColumns(bool left)
+    {
+        if (!HasColumns || copiedColumns == null)
+        {
+            return;
+        }
+        var pattern = colPattern!;
+        var columns = copiedColumns;
+        if (pattern.LengthMs + columns.LengthMs > StairPattern.MaxLengthMs)
+        {
+            HoverText?.Invoke($"Not inserted - the pattern would be longer than {FormatTime(StairPattern.MaxLengthMs)}.");
+            return;
+        }
+        int at = left ? colLo : colHi;
+        Change(() => pattern.InsertColumns(columns, at));
+        colAnchor = colLo = at;
+        colHi = at + columns.LengthMs;
+        RefreshAll();
+        HoverText?.Invoke($"Inserted {FormatTime(columns.LengthMs)} at {FormatTime(at)} - the pattern is now {FormatTime(pattern.LengthMs)}");
+    }
+
+    private void AddColumnItems()
+    {
+        menu.Items.Add("Copy and insert to the left", null, (_, _) => { CopyColumns(); InsertColumns(left: true); });
+        menu.Items.Add("Copy and insert to the right", null, (_, _) => { CopyColumns(); InsertColumns(left: false); });
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(new ToolStripMenuItem($"Copy columns {FormatTime(colLo)} to {FormatTime(colHi)}", null, (_, _) => CopyColumns())
+            { ShortcutKeyDisplayString = "Ctrl+C" });
+        string copied = copiedColumns == null ? "" : $" ({FormatTime(copiedColumns.LengthMs)})";
+        menu.Items.Add(new ToolStripMenuItem($"Insert copied columns{copied} to the left", null, (_, _) => InsertColumns(left: true))
+            { ShortcutKeyDisplayString = "Ctrl+Shift+V", Enabled = copiedColumns != null });
+        menu.Items.Add(new ToolStripMenuItem($"Insert copied columns{copied} to the right", null, (_, _) => InsertColumns(left: false))
+            { ShortcutKeyDisplayString = "Ctrl+V", Enabled = copiedColumns != null });
+    }
+
     // ------------------------------------------------------------------ editing
 
     private void Change(Action edit)
@@ -687,6 +785,25 @@ internal sealed class TimelineControl : Control
     {
         base.OnMouseDown(e);
         Focus();
+        if (OnRuler(e.Location))
+        {
+            // a right-click outside the selected columns selects the one under it, for the menu
+            if (e.Button == MouseButtons.Left)
+            {
+                if (StartColumns(e.X, extend: (ModifierKeys & Keys.Shift) != 0))
+                {
+                    drag = DragMode.Columns;
+                    dragMouse = e.Location;
+                    Capture = true;
+                    autoScroll.Start();
+                }
+            }
+            else if (e.Button == MouseButtons.Right && !InColumns(e.X))
+            {
+                StartColumns(e.X, extend: false);
+            }
+            return;
+        }
         var row = RowAt(e.Y);
         if (row == null || e.X >= ViewRight)
         {
@@ -702,6 +819,7 @@ internal sealed class TimelineControl : Control
         {
             return;
         }
+        ClearColumns();
         var light = LightOf(row);
         int length = LengthOf(row.Pattern);
         var (bar, mode) = HitBar(light, e.X);
@@ -760,7 +878,7 @@ internal sealed class TimelineControl : Control
         {
             EndDrag(commit: true);   // the button came up somewhere we didn't see
         }
-        if (drag != DragMode.None && dragBar != null)
+        if (drag != DragMode.None && (dragBar != null || drag == DragMode.Columns))
         {
             dragMouse = e.Location;
             DragTo(e.X, e.Y);
@@ -771,8 +889,13 @@ internal sealed class TimelineControl : Control
 
     private void DragTo(int x, int y)
     {
-        var bar = dragBar!;
         double ms = XToMs(x);
+        if (drag == DragMode.Columns)
+        {
+            SelectColumnsTo(ms);
+            return;
+        }
+        var bar = dragBar!;
         if (drag == DragMode.Move)
         {
             MoveToRowAt(y, bar, SnapRound(ms - dragGrabMs));
@@ -837,7 +960,7 @@ internal sealed class TimelineControl : Control
     // it is - and keep the dragged bar under the mouse
     private void AutoScrollTick()
     {
-        if (drag == DragMode.None || dragBar == null)
+        if (drag == DragMode.None || (dragBar == null && drag != DragMode.Columns))
         {
             autoScroll.Stop();
             return;
@@ -910,6 +1033,10 @@ internal sealed class TimelineControl : Control
         else if (row != null && row.Kind == RowKind.Light && p.X < NameWidth)
         {
             text = $"Light {row.Light + 1} - double-click to rename it (the same name in every pattern)";
+        }
+        else if (OnRuler(p))
+        {
+            text = $"{FormatTime(Math.Max(0, SnapFloor(XToMs(p.X))))} - drag along the ruler to select columns, right-click to copy and insert them";
         }
         else if (OnStaticBox(row, p))
         {
@@ -1001,6 +1128,23 @@ internal sealed class TimelineControl : Control
             DeleteBars(selectedBars.ToList());
             e.Handled = true;
         }
+        else if (HasColumns && drag == DragMode.None &&
+                 e.KeyData is (Keys.Control | Keys.C) or (Keys.Control | Keys.V) or (Keys.Control | Keys.Shift | Keys.V) or Keys.Escape)
+        {
+            switch (e.KeyData)
+            {
+                case Keys.Control | Keys.C:
+                    CopyColumns();
+                    break;
+                case Keys.Escape:
+                    ClearColumns();
+                    break;
+                default:
+                    InsertColumns(left: e.Shift);
+                    break;
+            }
+            e.Handled = true;
+        }
         else if (e.KeyData is Keys.Left or Keys.Right && selectedBar != null)
         {
             // edit the present on-time, with the caret at the end (Left: one in from it)
@@ -1035,12 +1179,27 @@ internal sealed class TimelineControl : Control
 
     private void ShowMenu(Point p)
     {
+        if (OnRuler(p))
+        {
+            if (InColumns(p.X))
+            {
+                menu.Items.Clear();
+                AddColumnItems();
+                menu.Show(this, p);
+            }
+            return;
+        }
         var row = RowAt(p.Y);
         if (row == null || p.X >= ViewRight)
         {
             return;
         }
         menu.Items.Clear();
+        if (row.Pattern == currentPattern && p.X >= NameWidth && InColumns(p.X))
+        {
+            AddColumnItems();
+            menu.Items.Add(new ToolStripSeparator());
+        }
         if (row.Kind == RowKind.Group)
         {
             menu.Items.Add("Rename pattern…", null, (_, _) => RenamePatternRequested?.Invoke(row.Pattern));
@@ -1196,6 +1355,19 @@ internal sealed class TimelineControl : Control
                 }
             }
         }
+        if (HasColumns)
+        {
+            using var columnBrush = new SolidBrush(Color.FromArgb(70, 30, 110, 220));
+            using var columnPen = new Pen(Color.FromArgb(30, 110, 220), S(1));
+            int x1 = MsToX(colLo), x2 = MsToX(colHi);
+            foreach (var row in rows.Where(r => r.Pattern == currentPattern))
+            {
+                int y = RowY(row);
+                g.FillRectangle(columnBrush, x1, y, x2 - x1, row.Height);
+                g.DrawLine(columnPen, x1, y, x1, y + row.Height);
+                g.DrawLine(columnPen, x2, y, x2, y + row.Height);
+            }
+        }
         if (playheadMs is int playX)
         {
             using var playPen = new Pen(Color.Red, S(2));
@@ -1258,6 +1430,11 @@ internal sealed class TimelineControl : Control
         TextRenderer.DrawText(g, currentP.Static ? $"{currentP.Name}: static" : $"{currentP.Name}: {FormatTime(currentP.LengthMs)}", Font,
             new Rectangle(S(6), 0, nameW - S(10), rulerH), Color.Black, LeftFlags);
         g.SetClip(Rectangle.FromLTRB(nameW, 0, right, rulerH));
+        if (HasColumns)
+        {
+            using var columnBrush = new SolidBrush(Color.FromArgb(150, 190, 240));
+            g.FillRectangle(columnBrush, MsToX(colLo), 0, MsToX(colHi) - MsToX(colLo), rulerH);
+        }
         for (int t = t0 - t0 % gridStep; t <= t1; t += gridStep)
         {
             int x = MsToX(t);

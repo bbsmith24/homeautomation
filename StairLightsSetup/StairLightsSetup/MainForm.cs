@@ -693,6 +693,8 @@ internal sealed class MainForm : Form
             "• Click a bar to select it: the toolbar shows its colour, and changing the toolbar colour or brightness changes it.\n" +
             "• With a bar selected, type how long it's on in seconds (like 2.5), then Enter; Esc cancels. Left, Right or Backspace edits the present time.\n" +
             "• Ctrl+click bars to select several: right-click one of them, or use the toolbar, Delete or a typed time, to change them all.\n" +
+            "• Drag along the time ruler to select columns (Shift+click stretches them), then right-click them to copy and insert them to the left or right. Everything after them moves later and the pattern gets longer.\n" +
+            "• To insert columns somewhere else, copy them (Ctrl+C), select columns there - in another pattern too - and insert to the right (Ctrl+V) or left (Ctrl+Shift+V).\n" +
             "• Double-click a bar to pick its colour; press Delete or right-click it to remove it.\n" +
             "• Double-click a light's or pattern's name to rename it.\n" +
             "• Static (the checkbox in a pattern's header, or the toolbar): the colours at 0.0 s stay on until openHAB picks another pattern - nothing plays.\n" +
