@@ -150,6 +150,7 @@
             button2.TabIndex = 7;
             button2.Text = "increment 2";
             button2.UseVisualStyleBackColor = true;
+            button2.Click += button2_Click;
             // 
             // button3
             // 
@@ -160,6 +161,7 @@
             button3.TabIndex = 8;
             button3.Text = "increment 3";
             button3.UseVisualStyleBackColor = true;
+            button3.Click += button3_Click;
             // 
             // btn_LED_0_01
             // 

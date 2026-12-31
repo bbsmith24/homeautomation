@@ -25,11 +25,14 @@ controller uses the field picked by **Message segment** on its setup page. See
 | **Disconnected** / **Connected** | Click to connect. Red when disconnected, green when connected. If the connection drops it turns red and retries after 1, 2, 5, 10, then every 30 s. Closing the app disconnects cleanly. |
 | **Start Timer** / **Stop Timer** | Sends the test pattern below, one frame per **Delay** (10-5000 ms). Green while running. If the connection drops it keeps running and carries on once reconnected. |
 | Pattern box and **Publish** | Sends the typed pattern: three 16-digit `0`/`1` fields, any spacing. Anything else is refused with a message. |
-| **01** - **16** | Light one output on the first controller; the other two controllers are sent all off. Only one is lit at a time; clicking the lit one turns it off. |
-| **increment 1** | Each click lights the next output on the first controller, 1 to 16, then all off. |
+| **01** - **16** | Lights just that output on the first controller. Click it again to turn it off. The buttons show which of the first controller's outputs are on. |
+| **increment 1** / **2** / **3** | Each click lights the next output on the first, second or third controller, 1 to 16, then all off. |
 
-Publishing anything by hand (**Publish**, **01**-**16**, **increment 1**) stops the timer, so it
-doesn't overwrite the pattern on its next frame.
+The hand controls (**Publish**, **01**-**16**, **increment**) share one pattern: each changes only
+its own controller's field and sends the other two as they were. **Publish** sets all three, so
+the buttons carry on from what you typed, and **increment 1** carries on from the last **01**-**16**
+button clicked. Each of them stops the timer, so it doesn't overwrite the pattern on its next frame,
+and asks you to connect first if you aren't connected.
 
 The test pattern:
 
@@ -38,14 +41,3 @@ The test pattern:
   64 frames in all.
 - Second controller: one light walking from output 16 to 1, then a blank frame (17 frames).
 - Third controller: one light walking from output 1 to 16, then a blank frame (17 frames).
-
-## Known quirks
-
-- Buttons **09**-**16** light outputs in reverse: **09** lights output 16 and **16** lights output 9.
-  **01**-**08** match their outputs.
-- The timer starts at 500 ms per frame although **Delay** shows 250; it takes the box's value once you change it.
-- The first click of **increment 1** sends all off; output 1 lights on the second click.
-- **increment 2** and **increment 3** do nothing yet.
-- **01**-**16** and **increment 1** don't check the connection first: if you're not connected they
-  start the reconnect loop instead of showing the "Connect to the MQTT broker" message.
-- The project references the MQTTnet packages, but only HiveMQtt is used.

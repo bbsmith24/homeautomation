@@ -10,8 +10,6 @@
 
   <ItemGroup>
     <PackageReference Include="HiveMQtt" Version="0.47.1" />
-    <PackageReference Include="MQTTnet" Version="5.2.0.1603" />
-    <PackageReference Include="MQTTnet.Extensions.ManagedClient" Version="4.3.7.1207" />
   </ItemGroup>
 
   <ItemGroup>
