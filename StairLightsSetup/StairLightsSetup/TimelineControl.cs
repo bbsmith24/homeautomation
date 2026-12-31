@@ -497,15 +497,17 @@ internal sealed class TimelineControl : Control
         }
     }
 
-    // put the copied columns in on one side of the selected ones, and select what was put in
-    private void InsertColumns(bool left)
+    // as many blank columns as are selected: every light off
+    private void InsertBlankColumns(bool left) => InsertColumns(left, new CopiedColumns(colHi - colLo, new()));
+
+    // put columns in on one side of the selected ones, and select what was put in
+    private void InsertColumns(bool left, CopiedColumns? columns)
     {
-        if (!HasColumns || copiedColumns == null)
+        if (!HasColumns || columns == null)
         {
             return;
         }
         var pattern = colPattern!;
-        var columns = copiedColumns;
         if (pattern.LengthMs + columns.LengthMs > StairPattern.MaxLengthMs)
         {
             HoverText?.Invoke($"Not inserted - the pattern would be longer than {FormatTime(StairPattern.MaxLengthMs)}.");
@@ -521,16 +523,20 @@ internal sealed class TimelineControl : Control
 
     private void AddColumnItems()
     {
-        menu.Items.Add("Copy and insert to the left", null, (_, _) => { CopyColumns(); InsertColumns(left: true); });
-        menu.Items.Add("Copy and insert to the right", null, (_, _) => { CopyColumns(); InsertColumns(left: false); });
+        menu.Items.Add("Copy and insert to the left", null, (_, _) => { CopyColumns(); InsertColumns(left: true, copiedColumns); });
+        menu.Items.Add("Copy and insert to the right", null, (_, _) => { CopyColumns(); InsertColumns(left: false, copiedColumns); });
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(new ToolStripMenuItem($"Copy columns {FormatTime(colLo)} to {FormatTime(colHi)}", null, (_, _) => CopyColumns())
             { ShortcutKeyDisplayString = "Ctrl+C" });
         string copied = copiedColumns == null ? "" : $" ({FormatTime(copiedColumns.LengthMs)})";
-        menu.Items.Add(new ToolStripMenuItem($"Insert copied columns{copied} to the left", null, (_, _) => InsertColumns(left: true))
+        menu.Items.Add(new ToolStripMenuItem($"Insert copied columns{copied} to the left", null, (_, _) => InsertColumns(left: true, copiedColumns))
             { ShortcutKeyDisplayString = "Ctrl+Shift+V", Enabled = copiedColumns != null });
-        menu.Items.Add(new ToolStripMenuItem($"Insert copied columns{copied} to the right", null, (_, _) => InsertColumns(left: false))
+        menu.Items.Add(new ToolStripMenuItem($"Insert copied columns{copied} to the right", null, (_, _) => InsertColumns(left: false, copiedColumns))
             { ShortcutKeyDisplayString = "Ctrl+V", Enabled = copiedColumns != null });
+        menu.Items.Add(new ToolStripSeparator());
+        string width = FormatTime(colHi - colLo);
+        menu.Items.Add($"Insert blank columns ({width}) to the left", null, (_, _) => InsertBlankColumns(left: true));
+        menu.Items.Add($"Insert blank columns ({width}) to the right", null, (_, _) => InsertBlankColumns(left: false));
     }
 
     // ------------------------------------------------------------------ editing
@@ -1188,7 +1194,7 @@ internal sealed class TimelineControl : Control
                     ClearColumns();
                     break;
                 default:
-                    InsertColumns(left: e.Shift);
+                    InsertColumns(left: e.Shift, copiedColumns);
                     break;
             }
             e.Handled = true;
