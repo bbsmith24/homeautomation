@@ -17,7 +17,11 @@ the toolbar, up to one hour) and starts over at the end.
 
 - Drag along an empty part of a light's row to add an on-time.
 - Drag a bar to move it, up or down onto another light too, on any controller. Drag either end to change its length.
+- Click a bar, then type how long it's on in seconds (like `2.5`) and press Enter; Esc cancels. Left, Right or
+  Backspace edits the present time instead of replacing it, and while the time is open Delete deletes a digit,
+  not the bar. The bar keeps its start and can't run into the light's next on-time.
 - Click a bar and press Delete, or right-click it, to remove it.
+- Ctrl+click bars to select several: right-click one of them, press Delete or type a time to change them all.
 - Drag a light's name up or down to reorder the rows of its controller. Each light keeps its port, so
   only the order on screen changes, not which output it drives.
 - Double-click a light's or controller's name to rename it.

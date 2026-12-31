@@ -6,8 +6,9 @@ namespace LightDriverSetup;
 // The sequence editor: one row per light, grouped under its controller, time across in 100 ms
 // steps. Drag along an empty part of a row to add an on-time, drag a bar to move it (up or down
 // onto another light too, on any controller), drag either end to change its length. Drag a name up
-// or down to reorder the rows of its controller - each light keeps its port. Double-click a name to
-// rename it; right-click for more. The checkbox in front of each name puts that light in the
+// or down to reorder the rows of its controller - each light keeps its port. With a bar selected,
+// typing a number sets how long it's on, in seconds. Ctrl+click selects several bars. Double-click a
+// name to rename it; right-click for more. The checkbox in front of each name puts that light in the
 // default pattern - what the controller shows whenever the pattern isn't playing.
 internal sealed class TimelineControl : Control
 {
@@ -58,6 +59,13 @@ internal sealed class TimelineControl : Control
 
     private Light? selectedLight;
     private Bar? selectedBar;
+    // every selected bar (Ctrl+click adds or removes one) - selectedBar is the last one clicked
+    private readonly List<Bar> selectedBars = new();
+
+    // open over the selected bar while its on-time is typed
+    private readonly TimeBox timeBox = new() { Visible = false };
+    private Bar? timedBar;
+    private string timeBefore = "";
 
     // a change was made - the argument is the project as JSON from before it (for undo)
     public event Action<string>? Committed;
@@ -75,8 +83,13 @@ internal sealed class TimelineControl : Control
         // vScroll is docked first (higher index), so it runs full height and hScroll stops beside it
         Controls.Add(hScroll);
         Controls.Add(vScroll);
-        hScroll.ValueChanged += (_, _) => Invalidate();
-        vScroll.ValueChanged += (_, _) => Invalidate();
+        Controls.Add(timeBox);
+        timeBox.BringToFront();   // the front control is docked last, so the scroll bars keep their places
+        timeBox.Done += CommitTimeEdit;
+        timeBox.Cancelled += () => CloseTimeBox();
+        timeBox.Leave += (_, _) => CommitTimeEdit();
+        hScroll.ValueChanged += (_, _) => ViewMoved();
+        vScroll.ValueChanged += (_, _) => ViewMoved();
         autoScroll.Tick += (_, _) => AutoScrollTick();
         RebuildRows();
     }
@@ -88,6 +101,7 @@ internal sealed class TimelineControl : Control
         set
         {
             EndDrag(commit: false);
+            CloseTimeBox();
             project = value;
             RefreshAll();
             CurrentControllerChanged?.Invoke();
@@ -150,7 +164,7 @@ internal sealed class TimelineControl : Control
         pxPerStep = Math.Clamp((ViewRight - NameWidth - S(20)) / steps, MinPxPerStep, MaxPxPerStep);
         UpdateScrollbars();
         SetScrollX(0);
-        Invalidate();
+        ViewMoved();
     }
 
     // keep the playhead on screen
@@ -241,13 +255,14 @@ internal sealed class TimelineControl : Control
         pxPerStep = Math.Clamp(pxPerStep * factor, MinPxPerStep, MaxPxPerStep);
         UpdateScrollbars();
         SetScrollX((int)Math.Round(anchorMs / Project.StepMs * pxPerStep) - (anchorX - NameWidth));
-        Invalidate();
+        ViewMoved();
     }
 
     protected override void OnResize(EventArgs e)
     {
         base.OnResize(e);
         UpdateScrollbars();
+        ViewMoved();
     }
 
     protected override void OnDpiChangedAfterParent(EventArgs e)
@@ -399,8 +414,12 @@ internal sealed class TimelineControl : Control
         }
     }
 
+    // the light a bar is on, or null if it's gone from the project
+    private Light? LightWith(Bar bar) => project.Controllers.SelectMany(g => g.Lights).FirstOrDefault(l => l.Bars.Contains(bar));
+
     private void ClearStaleSelection()
     {
+        selectedBars.RemoveAll(b => LightWith(b) == null);
         if (selectedBar == null)
         {
             return;
@@ -408,12 +427,168 @@ internal sealed class TimelineControl : Control
         if (selectedLight == null || !selectedLight.Bars.Contains(selectedBar) ||
             !project.Controllers.Any(c => c.Lights.Contains(selectedLight)))
         {
-            selectedBar = null;
-            selectedLight = null;
+            var last = selectedBars.LastOrDefault();
+            SetMainSelection(last == null ? null : LightWith(last), last);
         }
     }
 
-    private void DeleteBar(Light light, Bar bar) => Change(() => light.Bars.Remove(bar));
+    // ---- typing the selected bar's on-time
+
+    // open the box over the selected bar: with text in it, or its present on-time when null.
+    // caretFromEnd is how many characters the caret starts from the end
+    private void OpenTimeBox(string? text, int caretFromEnd = 0)
+    {
+        if (selectedBar == null || drag != DragMode.None)
+        {
+            return;
+        }
+        timedBar = selectedBar;
+        timeBefore = TimeBox.TextFor(selectedBar.DurationMs);
+        timeBox.Text = text ?? timeBefore;
+        if (!PlaceTimeBox())
+        {
+            ScrollToSelected();
+            PlaceTimeBox();
+        }
+        timeBox.Visible = true;
+        timeBox.Focus();
+        timeBox.Select(Math.Max(0, timeBox.TextLength - caretFromEnd), 0);
+        timeBox.Modified = text != null;
+        HoverText?.Invoke("On-time in seconds - Enter to set it, Esc to cancel");
+    }
+
+    // put the box over its bar - false if the bar is scrolled out of view
+    private bool PlaceTimeBox()
+    {
+        var row = rows.FirstOrDefault(r => r.Kind == RowKind.Light && ReferenceEquals(LightOf(r), selectedLight));
+        if (row == null || timedBar == null)
+        {
+            return false;
+        }
+        int x1 = MsToX(timedBar.StartMs), x2 = MsToX(timedBar.EndMs), y = RowY(row);
+        timeBox.Width = S(60);
+        // centred on the part of the bar that shows
+        int middle = (Math.Max(x1, NameWidth) + Math.Min(x2, ViewRight)) / 2;
+        timeBox.Location = new Point(
+            Math.Max(NameWidth, Math.Min(middle - timeBox.Width / 2, ViewRight - timeBox.Width)),
+            y + (row.Height - timeBox.Height) / 2);
+        return x2 > NameWidth && x1 < ViewRight && y >= RulerHeight && y + row.Height <= ViewBottom;
+    }
+
+    private void ScrollToSelected()
+    {
+        var row = rows.FirstOrDefault(r => r.Kind == RowKind.Light && ReferenceEquals(LightOf(r), selectedLight));
+        if (row == null || selectedBar == null)
+        {
+            return;
+        }
+        int y = RowY(row);
+        if (y < RulerHeight || y + row.Height > ViewBottom)
+        {
+            SetScrollY(row.Top - S(GroupHeightBase));
+        }
+        if (MsToX(selectedBar.EndMs) <= NameWidth || MsToX(selectedBar.StartMs) >= ViewRight)
+        {
+            SetScrollX((int)Math.Round(selectedBar.StartMs / (double)Project.StepMs * pxPerStep) - S(40));
+        }
+    }
+
+    // scrolled, zoomed or resized: the box stays with its bar, and is done when the bar leaves view
+    private void ViewMoved()
+    {
+        if (timeBox.Visible && !PlaceTimeBox())
+        {
+            CommitTimeEdit();
+        }
+        Invalidate();
+    }
+
+    // close the box without using what's in it - returns the bar it was open for
+    private Bar? CloseTimeBox()
+    {
+        var bar = timedBar;
+        if (bar == null)
+        {
+            return null;
+        }
+        timedBar = null;   // first: losing the focus would commit again
+        if (timeBox.Focused)
+        {
+            Focus();   // before hiding, or the focus would go to some other control
+        }
+        timeBox.Visible = false;
+        HoverText?.Invoke("");
+        return bar;
+    }
+
+    // use the typed on-time, if one is being typed, for every selected bar. A bar keeps its start;
+    // its end moves, but not into the light's next on-time or past the end of the sequence
+    public void CommitTimeEdit()
+    {
+        int? typed = timeBox.Milliseconds;
+        var bars = selectedBars.Where(b => LightWith(b) != null).ToList();
+        // left as it was, so an odd imported time isn't touched
+        bool same = !timeBox.Modified || (bars.Count == 1 && timeBox.Text == timeBefore);
+        if (CloseTimeBox() == null || bars.Count == 0 || same || typed is not int ms)
+        {
+            return;
+        }
+        if (ms < Project.StepMs)
+        {
+            HoverText?.Invoke($"The shortest on-time is {FormatTime(Project.StepMs)} - not changed. Press Delete to remove the on-time.");
+            return;
+        }
+        int cut = bars.Count(b => RoomFor(b) < ms);
+        Change(() => bars.ForEach(b => b.EndMs = b.StartMs + Math.Min(ms, RoomFor(b))));
+        HoverText?.Invoke(bars.Count > 1
+            ? $"{bars.Count} on-times set to {FormatTime(ms)}" + (cut > 0 ? $" - {cut} had less room and got what fits" : "")
+            : cut > 0
+            ? $"Only {FormatTime(bars[0].DurationMs)} fits before the light's next on-time or the end of the sequence - set to that."
+            : BarText(bars[0]));
+
+        int RoomFor(Bar b) => Limits(LightWith(b)!, b).hi - b.StartMs;
+    }
+
+    private void Select(Light? light, Bar? bar)
+    {
+        selectedBars.Clear();
+        if (bar != null)
+        {
+            selectedBars.Add(bar);
+        }
+        SetMainSelection(light, bar);
+    }
+
+    // Ctrl+click: add the bar to the selection, or take it out
+    private void ToggleSelected(Light light, Bar bar)
+    {
+        if (selectedBars.Remove(bar))
+        {
+            var last = selectedBars.LastOrDefault();
+            SetMainSelection(last == null ? null : LightWith(last), last);
+        }
+        else
+        {
+            selectedBars.Add(bar);
+            SetMainSelection(light, bar);
+        }
+    }
+
+    private void SetMainSelection(Light? light, Bar? bar)
+    {
+        if (!ReferenceEquals(bar, selectedBar))
+        {
+            CloseTimeBox();
+        }
+        selectedLight = light;
+        selectedBar = bar;
+        Invalidate();
+    }
+
+    private void DeleteBars(List<Bar> bars) => Change(() => bars.ForEach(bar => LightWith(bar)?.Bars.Remove(bar)));
+
+    // what a right-clicked bar's menu acts on: the whole selection if the bar is in it, else just the bar
+    private List<Bar> MenuBars(Bar bar) => selectedBars.Contains(bar) ? selectedBars.ToList() : new List<Bar> { bar };
 
     private void RenameLight(Row row)
     {
@@ -485,6 +660,16 @@ internal sealed class TimelineControl : Control
         }
         var light = LightOf(row);
         var (bar, mode) = HitBar(light, e.X);
+        if ((ModifierKeys & Keys.Control) != 0)
+        {
+            // only selects - it never adds or moves a bar
+            if (bar != null)
+            {
+                ToggleSelected(light, bar);
+                HoverText?.Invoke($"{selectedBars.Count} on-time{(selectedBars.Count == 1 ? "" : "s")} selected");
+            }
+            return;
+        }
         string before = project.ToJson();
         if (bar != null)
         {
@@ -498,9 +683,7 @@ internal sealed class TimelineControl : Control
             var space = FreeSpace(light, ms);
             if (space == null)
             {
-                selectedBar = null;
-                selectedLight = null;
-                Invalidate();
+                Select(null, null);
                 return;
             }
             var (lo, hi) = space.Value;
@@ -517,8 +700,7 @@ internal sealed class TimelineControl : Control
         dragController = row.Controller;
         dragBar = bar;
         dragBefore = before;
-        selectedLight = light;
-        selectedBar = bar;
+        Select(light, bar);
         dragMouse = e.Location;
         Capture = true;
         autoScroll.Start();
@@ -795,7 +977,37 @@ internal sealed class TimelineControl : Control
         base.OnKeyDown(e);
         if (e.KeyCode == Keys.Delete && drag == DragMode.None && selectedLight != null && selectedBar != null)
         {
-            DeleteBar(selectedLight, selectedBar);
+            DeleteBars(selectedBars.ToList());
+            e.Handled = true;
+        }
+        else if (e.KeyData is Keys.Left or Keys.Right && selectedBar != null)
+        {
+            // edit the present on-time, with the caret at the end (Left: one in from it)
+            OpenTimeBox(null, e.KeyData == Keys.Left ? 1 : 0);
+            e.Handled = true;
+        }
+    }
+
+    // the arrows would otherwise move the focus to another control
+    protected override bool IsInputKey(Keys keyData) =>
+        (keyData is Keys.Left or Keys.Right && selectedBar != null) || base.IsInputKey(keyData);
+
+    // with a bar selected, a digit or decimal point starts a new on-time; Backspace edits the present one
+    protected override void OnKeyPress(KeyPressEventArgs e)
+    {
+        base.OnKeyPress(e);
+        if (selectedBar == null || drag != DragMode.None)
+        {
+            return;
+        }
+        if (TimeBox.IsTimeKey(e.KeyChar))
+        {
+            OpenTimeBox(e.KeyChar == ',' ? "." : e.KeyChar.ToString());
+            e.Handled = true;
+        }
+        else if (e.KeyChar == '\b')
+        {
+            OpenTimeBox(TimeBox.TextFor(selectedBar.DurationMs)[..^1]);
             e.Handled = true;
         }
     }
@@ -821,7 +1033,8 @@ internal sealed class TimelineControl : Control
                 var (bar, _) = HitBar(light, p.X);
                 if (bar != null)
                 {
-                    menu.Items.Add("Delete this on-time", null, (_, _) => DeleteBar(light, bar));
+                    var bars = MenuBars(bar);
+                    menu.Items.Add(bars.Count > 1 ? $"Delete these {bars.Count} on-times" : "Delete this on-time", null, (_, _) => DeleteBars(bars));
                     menu.Items.Add(new ToolStripSeparator());
                 }
             }
@@ -923,7 +1136,7 @@ internal sealed class TimelineControl : Control
                 }
                 var rect = new Rectangle(x1, y + S(3), Math.Max(2, x2 - x1), row.Height - S(6));
                 g.FillRectangle(fill, rect);
-                g.DrawRectangle(ReferenceEquals(bar, selectedBar) ? selectedPen : edgePen, rect.X, rect.Y, rect.Width - 1, rect.Height - 1);
+                g.DrawRectangle(selectedBars.Contains(bar) ? selectedPen : edgePen, rect.X, rect.Y, rect.Width - 1, rect.Height - 1);
                 string label = FormatTime(bar.DurationMs);
                 if (TextRenderer.MeasureText(g, label, Font).Width + S(6) <= rect.Width)
                 {

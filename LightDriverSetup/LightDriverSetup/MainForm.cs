@@ -185,6 +185,7 @@ internal sealed class MainForm : Form
 
     private void Step(List<string> from, List<string> to)
     {
+        timeline.CommitTimeEdit();   // a time still being typed is a change of its own
         if (from.Count == 0)
         {
             return;
@@ -240,6 +241,7 @@ internal sealed class MainForm : Form
 
     private bool ConfirmDiscard()
     {
+        timeline.CommitTimeEdit();
         if (!dirty)
         {
             return true;
@@ -305,6 +307,7 @@ internal sealed class MainForm : Form
 
     private bool Save()
     {
+        timeline.CommitTimeEdit();
         if (filePath == null)
         {
             return SaveAs();
@@ -326,6 +329,7 @@ internal sealed class MainForm : Form
 
     private bool SaveAs()
     {
+        timeline.CommitTimeEdit();
         using var dialog = new SaveFileDialog
         {
             Filter = SequenceFilter,
@@ -401,6 +405,7 @@ internal sealed class MainForm : Form
     // its light names by port
     private void ExportPatterns()
     {
+        timeline.CommitTimeEdit();
         using var dialog = new FolderBrowserDialog
         {
             Description = "Folder for the pattern files (one per controller)",
@@ -584,7 +589,9 @@ internal sealed class MainForm : Form
             "every controller's pattern is as long as the sequence and starts over at the end.\n\n" +
             "• Drag along an empty part of a light's row to add an on-time.\n" +
             "• Drag a bar to move it, drag either end to change its length.\n" +
+            "• Click a bar, then type how long it's on in seconds (like 2.5) and press Enter; Esc cancels. Left, Right or Backspace edits the present time.\n" +
             "• Click a bar and press Delete, or right-click it, to remove it.\n" +
+            "• Ctrl+click bars to select several: right-click one of them, press Delete or type a time to change them all.\n" +
             "• Double-click a light's or controller's name to rename it.\n" +
             "• Ctrl+wheel zooms, Shift+wheel scrolls sideways.\n" +
             "• Play (F5) previews the sequence: lit lights are highlighted on the left.\n\n" +

@@ -90,7 +90,7 @@ internal sealed class MainForm : Form
             // a clicked bar's colour becomes the toolbar's (and the colour for new on-times)
             if (bar != null)
             {
-                SetPaint(bar.Rgb, bar.Brightness, applyToSelected: false);
+                SetPaint(bar.Rgb, bar.Brightness);
             }
         };
         lengthBox.ValueChanged += (_, _) => ChangeLength();
@@ -98,7 +98,8 @@ internal sealed class MainForm : Form
         {
             if (!settingBrightness)
             {
-                SetPaint(paintColor, (int)Math.Round((double)brightnessBox.Value * 255 / 100), applyToSelected: true);
+                SetPaint(paintColor, (int)Math.Round((double)brightnessBox.Value * 255 / 100));
+                timeline.ApplyToSelected(null, timeline.PaintBrightness);
             }
         };
         playTimer.Tick += (_, _) =>
@@ -111,7 +112,7 @@ internal sealed class MainForm : Form
         };
 
         SetProject(project);
-        SetPaint(Color.White, 255, applyToSelected: false);
+        SetPaint(Color.White, 255);
         if (openPath != null)
         {
             OpenFile(openPath);
@@ -209,13 +210,13 @@ internal sealed class MainForm : Form
         using var dialog = new ColorDialog { Color = paintColor, FullOpen = true, AnyColor = true };
         if (dialog.ShowDialog(this) == DialogResult.OK)
         {
-            SetPaint(dialog.Color, timeline.PaintBrightness, applyToSelected: true);
+            SetPaint(dialog.Color, timeline.PaintBrightness);
+            timeline.ApplyToSelected(dialog.Color, null);
         }
     }
 
-    // the toolbar colour/brightness: used for new on-times and, when applyToSelected, given to the
-    // selected on-time too
-    private void SetPaint(Color color, int brightness, bool applyToSelected)
+    // the toolbar colour/brightness, used for new on-times
+    private void SetPaint(Color color, int brightness)
     {
         paintColor = color;
         timeline.PaintColor = color;
@@ -227,10 +228,6 @@ internal sealed class MainForm : Form
         colorButton.Image = Swatch(color);
         old?.Dispose();
         colorButton.Text = $"#{color.R:X2}{color.G:X2}{color.B:X2}";
-        if (applyToSelected)
-        {
-            timeline.ApplyToSelected(color, brightness);
-        }
     }
 
     private static Bitmap Swatch(Color color)
@@ -279,6 +276,7 @@ internal sealed class MainForm : Form
 
     private void Step(List<string> from, List<string> to)
     {
+        timeline.CommitTimeEdit();   // a time still being typed is a change of its own
         if (from.Count == 0)
         {
             return;
@@ -363,6 +361,7 @@ internal sealed class MainForm : Form
 
     private bool ConfirmDiscard()
     {
+        timeline.CommitTimeEdit();
         if (!dirty)
         {
             return true;
@@ -428,6 +427,7 @@ internal sealed class MainForm : Form
 
     private bool Save()
     {
+        timeline.CommitTimeEdit();
         if (filePath == null)
         {
             return SaveAs();
@@ -449,6 +449,7 @@ internal sealed class MainForm : Form
 
     private bool SaveAs()
     {
+        timeline.CommitTimeEdit();
         using var dialog = new SaveFileDialog
         {
             Filter = ProjectFilter,
@@ -521,6 +522,7 @@ internal sealed class MainForm : Form
     // every pattern in one setup file, in list order (pattern 1 first = openHAB's 1)
     private void ExportSetup()
     {
+        timeline.CommitTimeEdit();
         var problems = new List<string>();
         if (project.Patterns.Count > PatternFile.MaxPatterns)
         {
@@ -689,6 +691,8 @@ internal sealed class MainForm : Form
             "• Pick a colour and brightness in the toolbar, then drag along an empty part of a light's row to add an on-time.\n" +
             "• Drag a bar to move it (up or down onto another light too), drag either end to change its length.\n" +
             "• Click a bar to select it: the toolbar shows its colour, and changing the toolbar colour or brightness changes it.\n" +
+            "• With a bar selected, type how long it's on in seconds (like 2.5), then Enter; Esc cancels. Left, Right or Backspace edits the present time.\n" +
+            "• Ctrl+click bars to select several: right-click one of them, or use the toolbar, Delete or a typed time, to change them all.\n" +
             "• Double-click a bar to pick its colour; press Delete or right-click it to remove it.\n" +
             "• Double-click a light's or pattern's name to rename it.\n" +
             "• Static (the checkbox in a pattern's header, or the toolbar): the colours at 0.0 s stay on until openHAB picks another pattern - nothing plays.\n" +
