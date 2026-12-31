@@ -168,7 +168,8 @@ internal sealed class TimelineControl : Control
     }
 
     // change the selected bars' colour and/or brightness (from the toolbar); null leaves that part
-    // of each bar as it is
+    // of each bar as it is. The brightness box goes through every value on the way to the one that's
+    // wanted, so that only merges bars once the box is left (MergeBars), not at a value in passing
     public void ApplyToSelected(Color? color, int? brightness)
     {
         var bars = selectedBars.ToList();
@@ -179,7 +180,7 @@ internal sealed class TimelineControl : Control
                 bar.Rgb = color ?? bar.Rgb;
                 bar.Brightness = Math.Clamp(brightness ?? bar.Brightness, 0, 255);
             }
-        });
+        }, merge: brightness == null);
     }
 
     public void Zoom(double factor) => ZoomAt(factor, NameWidth + (ViewRight - NameWidth) / 2);
@@ -512,13 +513,41 @@ internal sealed class TimelineControl : Control
 
     // ------------------------------------------------------------------ editing
 
-    private void Change(Action edit)
+    private void Change(Action edit, bool merge = true)
     {
         string before = project.ToJson();
         edit();
+        if (merge)
+        {
+            MergeBars();
+        }
         ClearStaleSelection();
         Invalidate();
         CommitIfChanged(before);
+    }
+
+    // merge on-times that touch and look the same. A selected one that goes leaves the one it went into
+    // selected instead
+    public void MergeBars()
+    {
+        foreach (var light in project.Patterns.SelectMany(p => p.Lights))
+        {
+            light.MergeBars((gone, kept) =>
+            {
+                int at = selectedBars.IndexOf(gone);
+                if (at >= 0)
+                {
+                    selectedBars[at] = kept;
+                    if (selectedBars.IndexOf(kept) != selectedBars.LastIndexOf(kept))
+                    {
+                        selectedBars.Remove(kept);   // the later place stays, so the last one clicked is still last
+                    }
+                }
+                selectedBar = ReferenceEquals(selectedBar, gone) ? kept : selectedBar;
+                timedBar = ReferenceEquals(timedBar, gone) ? kept : timedBar;
+            });
+        }
+        Invalidate();
     }
 
     private void CommitIfChanged(string? before)
@@ -748,6 +777,7 @@ internal sealed class TimelineControl : Control
         dragLight?.SortBars();
         if (commit)
         {
+            MergeBars();
             CommitIfChanged(dragBefore);
         }
         dragBefore = null;

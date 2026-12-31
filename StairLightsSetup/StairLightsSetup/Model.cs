@@ -56,14 +56,27 @@ public sealed class StairLight
     public ColorBar? BarAt(int ms) => Bars.FirstOrDefault(b => b.StartMs <= ms && ms < b.EndMs);
 
     public void SortBars() => Bars.Sort((a, b) => a.StartMs.CompareTo(b.StartMs));
+
+    // make one on-time of any that touch and have the same colour and brightness. The first of them
+    // grows; merged is told each one that went and the one it went into
+    public void MergeBars(Action<ColorBar, ColorBar>? merged = null)
+    {
+        SortBars();
+        for (int idx = 1; idx < Bars.Count; idx++)
+        {
+            ColorBar left = Bars[idx - 1], right = Bars[idx];
+            if (left.EndMs == right.StartMs && left.SameLook(right))
+            {
+                left.EndMs = right.EndMs;
+                Bars.RemoveAt(idx--);
+                merged?.Invoke(right, left);
+            }
+        }
+    }
 }
 
 // a slice of time copied from a pattern: each light's on-times in it, counted from its start
-public sealed record CopiedColumns(int LengthMs, List<List<CopiedColumns.Piece>> Lights)
-{
-    // CutStart/CutEnd: the on-time carried on past that end of the slice
-    public sealed record Piece(ColorBar Bar, bool CutStart, bool CutEnd);
-}
+public sealed record CopiedColumns(int LengthMs, List<List<ColorBar>> Lights);
 
 // one pattern - the controller plays it in a loop when it's selected (over MQTT or its /lights page)
 public sealed class StairPattern
@@ -99,9 +112,7 @@ public sealed class StairPattern
     public CopiedColumns CopyColumns(int fromMs, int toMs) =>
         new(toMs - fromMs, Lights.Select(light => light.Bars
             .Where(b => b.StartMs < toMs && b.EndMs > fromMs)
-            .Select(b => new CopiedColumns.Piece(
-                b.With(Math.Max(b.StartMs, fromMs) - fromMs, Math.Min(b.EndMs, toMs) - fromMs),
-                b.StartMs < fromMs, b.EndMs > toMs))
+            .Select(b => b.With(Math.Max(b.StartMs, fromMs) - fromMs, Math.Min(b.EndMs, toMs) - fromMs))
             .ToList()).ToList());
 
     // put copied columns in at atMs. Everything from there on moves later and the pattern gets that
@@ -111,7 +122,6 @@ public sealed class StairPattern
         for (int idx = 0; idx < Lights.Count; idx++)
         {
             var result = new List<ColorBar>();
-            ColorBar? before = null, after = null;   // the two halves of a split on-time
             foreach (var bar in Lights[idx].Bars)
             {
                 if (bar.EndMs <= atMs)
@@ -124,33 +134,16 @@ public sealed class StairPattern
                 }
                 else
                 {
-                    before = bar.With(bar.StartMs, atMs);
-                    after = bar.With(atMs + columns.LengthMs, bar.EndMs + columns.LengthMs);
-                    result.Add(before);
-                    result.Add(after);
+                    result.Add(bar.With(bar.StartMs, atMs));
+                    result.Add(bar.With(atMs + columns.LengthMs, bar.EndMs + columns.LengthMs));
                 }
             }
-            foreach (var piece in idx < columns.Lights.Count ? columns.Lights[idx] : new())
+            if (idx < columns.Lights.Count)
             {
-                var added = piece.Bar.With(piece.Bar.StartMs + atMs, piece.Bar.EndMs + atMs);
-                // where an on-time was cut, join it up again if both sides look the same. On-times
-                // that only touch stay separate
-                var left = result.FirstOrDefault(b => b.EndMs == added.StartMs && b.SameLook(added));
-                if (left != null && added.StartMs == atMs && (piece.CutStart || ReferenceEquals(left, before)))
-                {
-                    result.Remove(left);
-                    added.StartMs = left.StartMs;
-                }
-                var right = result.FirstOrDefault(b => b.StartMs == added.EndMs && b.SameLook(added));
-                if (right != null && added.EndMs == atMs + columns.LengthMs && (piece.CutEnd || ReferenceEquals(right, after)))
-                {
-                    result.Remove(right);
-                    added.EndMs = right.EndMs;
-                }
-                result.Add(added);
+                result.AddRange(columns.Lights[idx].Select(b => b.With(b.StartMs + atMs, b.EndMs + atMs)));
             }
             Lights[idx].Bars = result;
-            Lights[idx].SortBars();
+            Lights[idx].MergeBars();
         }
         LengthMs += columns.LengthMs;
     }
@@ -200,7 +193,7 @@ public sealed class Project
     }
 
     // repair anything a hand-edited or older file could hold: 14 names and 14 lights per pattern,
-    // valid colours, bars sorted with no overlaps, nothing past the end of a pattern
+    // valid colours, bars sorted with no overlaps and merged where they can be, nothing past the end of a pattern
     public void Normalize()
     {
         LightNames ??= new();
@@ -261,6 +254,7 @@ public sealed class Project
                     kept.Add(bar);
                 }
                 light.Bars = kept;
+                light.MergeBars();
             }
             pattern.ClipBars();
         }

@@ -22,6 +22,7 @@ controller's solid colour.
 - Ctrl+click bars to select several: right-click one of them, or use the toolbar, Delete or a typed time, to change them all.
 - Drag along the time ruler to select columns (Shift+click stretches them), then right-click them to copy and insert them to the left or right. Everything after them moves later and the pattern gets longer.
 - To insert columns somewhere else, copy them (Ctrl+C), select columns there - in another pattern too - and insert to the right (Ctrl+V) or left (Ctrl+Shift+V).
+- On-times on the same light that touch and have the same colour and brightness become one. After a brightness change that happens when you leave the Brightness box.
 - Double-click a bar to pick its colour; press Delete or right-click it to remove it.
 - Double-click a light's or pattern's name to rename it. Light names are shared by all patterns.
 - Ctrl+wheel zooms, Shift+wheel scrolls sideways.
