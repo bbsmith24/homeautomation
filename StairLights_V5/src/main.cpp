@@ -66,6 +66,8 @@ void SetLightStatus(const String &text);
 void LightsWebSetup();
 void PatternUploadChunk(AsyncWebServerRequest *request, const String &filename, size_t index, uint8_t *data, size_t len, bool final);
 String LightsStateString();
+String LightColorsString();
+extern AsyncEventSource lightEvents;
 String HtmlEscape(const String &text);
 // handle subscribed messages
 void MQTT_Callback(char* topic, byte* message, unsigned int length) 
@@ -422,6 +424,17 @@ void loop()
     portEXIT_CRITICAL(&lightStatusMux);
     oledString[2] = status;
     RefreshOLED(1);
+  }
+  // open /lights pages follow the strip. A page that can't keep up skips to the latest colours
+  static unsigned long lastLightEvent = 0;
+  if(shownColorsChanged && (millis() - lastLightEvent >= LIGHT_EVENT_MS) && (lightEvents.avgPacketsWaiting() < 3))
+  {
+    lastLightEvent = millis();
+    shownColorsChanged = false;   // before the copy: a change during it is sent next time
+    if(lightEvents.count() > 0)
+    {
+      lightEvents.send(LightColorsString().c_str());
+    }
   }
   if(saveSelection)
   {
@@ -1368,6 +1381,13 @@ void LowPower_Idle()
 // the strip belongs to this task (core 0): it shows the solid colour (pattern 0) or plays the
 // selected pattern from the setup file, looping. Others only set requestedPattern /
 // patternReload / lightingChange
+static void SetShownColors(const uint8_t rgb[NUMPIXELS][3])
+{
+  portENTER_CRITICAL(&lightStatusMux);
+  memcpy(shownColors, rgb, sizeof(shownColors));
+  shownColorsChanged = true;
+  portEXIT_CRITICAL(&lightStatusMux);
+}
 static void ShowStep(const StairStep &step)
 {
   for(int pixelIdx = 0; pixelIdx < NUMPIXELS; pixelIdx++)
@@ -1375,6 +1395,7 @@ static void ShowStep(const StairStep &step)
     neoPixelStrip.setLedColorData(pixelIdx, step.rgb[pixelIdx][0], step.rgb[pixelIdx][1], step.rgb[pixelIdx][2]);
   }
   neoPixelStrip.show();
+  SetShownColors(step.rgb);
 }
 void ColorChangeTask( void * parameter)
 {
@@ -1453,11 +1474,16 @@ void SetColors(uint8_t r, uint8_t g, uint8_t b, uint8_t bright)
   #endif
   lightingChange = false;
   uint8_t sr = (r * bright + 127) / 255, sg = (g * bright + 127) / 255, sb = (b * bright + 127) / 255;
+  uint8_t shown[NUMPIXELS][3];
   for(int pixelIdx = 0; pixelIdx < NUMPIXELS; pixelIdx++)
   {
     neoPixelStrip.setLedColorData(pixelIdx, sr, sg, sb);  // Freenove library
+    shown[pixelIdx][0] = sr;
+    shown[pixelIdx][1] = sg;
+    shown[pixelIdx][2] = sb;
   }
   neoPixelStrip.show();
+  SetShownColors(shown);
   char buf[48];
   snprintf(buf, sizeof(buf), "R%d G%d B%d Br%d", r, g, b, bright);
   SetLightStatus(buf);
@@ -1477,6 +1503,20 @@ String LightsStateString()
   strlcpy(copy, lightStatus, sizeof(copy));
   portEXIT_CRITICAL(&lightStatusMux);
   return String(copy);
+}
+// RRGGBB for each light, light 1 first, in one string - for the /lights page
+String LightColorsString()
+{
+  uint8_t copy[NUMPIXELS][3];
+  portENTER_CRITICAL(&lightStatusMux);
+  memcpy(copy, shownColors, sizeof(copy));
+  portEXIT_CRITICAL(&lightStatusMux);
+  char hex[NUMPIXELS * 6 + 1];
+  for(int pixelIdx = 0; pixelIdx < NUMPIXELS; pixelIdx++)
+  {
+    snprintf(hex + pixelIdx * 6, 7, "%02X%02X%02X", copy[pixelIdx][0], copy[pixelIdx][1], copy[pixelIdx][2]);
+  }
+  return String(hex);
 }
 // show number (0 = solid colour, 1.. = pattern) and keep the choice in flash
 void SelectPattern(int number)
@@ -1770,9 +1810,18 @@ button,input{font-size:1.1em}
 .list button{display:block;width:100%;text-align:left;margin:.3em 0;padding:.5em;border:2px solid #888;border-radius:.4em;background:#eee}
 .list button.on{background:#fd4;border-color:#a80;font-weight:bold}
 .note{color:#555;font-size:.9em}
+#lights{display:grid;grid-auto-flow:column;grid-template-rows:repeat({{ROWS}},auto);justify-content:start;gap:.3em 1em}
+#lights.old{opacity:.35}
+.light{display:flex;gap:.4em;align-items:center}
+.light span{width:3em;height:1.7em;border:1px solid #888;border-radius:.3em;background:#000}
+.light input{font-size:1em;text-align:right;border:1px solid #bbb;border-radius:.3em;background:#f4f4f4;padding:.2em .3em;box-sizing:border-box}
+.light .n{width:2.3em}.light .b{width:3.8em}
 </style></head><body>
 <h2>{{NAME}} {{VERSION}}</h2>
 <p>Showing: <b id="state">{{STATE}}</b></p>
+<div id="lights"></div>
+<p class="note">Each light's colour, number and brightness, live from the controller. Light 1 is
+the first on the strip. Brightness is the light's output: its brightest colour, 0-100 %.</p>
 <h3>Patterns</h3>
 <div class="list" id="list">{{LIST}}</div>
 <p class="note">openHAB picks the same list over MQTT: send the number (or the name) to
@@ -1798,6 +1847,29 @@ document.querySelectorAll('#list button').forEach(function(b){
    .then(function(t){current=+b.dataset.n;mark();$('state').textContent=t;});
  });
 });
+// one RRGGBB per light. LED output is linear, a screen isn't: without the 1/2.2 dim lights look black
+function show(hex){
+ var box=$('lights');
+ for(var i=0;i*6<hex.length;i++){
+  var c=[0,2,4].map(function(k){return parseInt(hex.substr(i*6+k,2),16);}),m=Math.max(c[0],c[1],c[2]);
+  var r=box.children[i];
+  if(!r){
+   r=document.createElement('div');r.className='light';
+   r.innerHTML='<span></span><input class="n" readonly><input class="b" readonly>';
+   r.children[1].value=i+1;
+   r.children[1].setAttribute('aria-label','Light number');
+   r.children[2].setAttribute('aria-label','Light '+(i+1)+' brightness');
+   box.appendChild(r);
+  }
+  r.children[0].style.background='rgb('+c.map(function(v){return Math.round(255*Math.pow(v/255,1/2.2));}).join(',')+')';
+  var p=m*100/255;
+  r.children[2].value=(m&&p<1?'<1':Math.round(p))+' %';
+ }
+}
+show('{{COLORS}}');
+var live=new EventSource('/lightevents');
+live.onmessage=function(e){$('lights').classList.remove('old');show(e.data);};
+live.onerror=function(){$('lights').classList.add('old');if(live.readyState==2)setTimeout(function(){location.reload();},5000);};
 function poll(){
  fetch('/lightstatus').then(function(r){return r.json();})
   .then(function(s){$('state').textContent=s.state;current=s.current;mark();})
@@ -1829,8 +1901,15 @@ String HtmlEscape(const String &text)
   }
   return out;
 }
+// live colours for the /lights page: one message per change, see loop()
+AsyncEventSource lightEvents("/lightevents");
 void LightsWebSetup()
 {
+  lightEvents.onConnect([](AsyncEventSourceClient *client)
+  {
+    client->send(LightColorsString().c_str(), NULL, 0, 2000);   // 2000 = reconnect after 2 s
+  });
+  server.addHandler(&lightEvents);
   server.on("/lights", HTTP_GET, [](AsyncWebServerRequest *request)
   {
     xSemaphoreTake(fileMutex, portMAX_DELAY);
@@ -1848,6 +1927,8 @@ void LightsWebSetup()
     page.replace("{{VERSION}}", FW_VERSION);
     page.replace("{{STATE}}", HtmlEscape(LightsStateString()));
     page.replace("{{LIST}}", list);
+    page.replace("{{ROWS}}", String((NUMPIXELS + 1) / 2));   // two columns
+    page.replace("{{COLORS}}", LightColorsString());
     page.replace("{{INFO}}", info);
     page.replace("{{CURRENT}}", String((int)requestedPattern));
     request->send(200, "text/html", page);

@@ -13,7 +13,7 @@
   #error "include/secrets.h is missing - copy include/secrets.example.h to include/secrets.h and fill in your WiFi/MQTT settings"
 #endif
 // firmware version shown on the setup page - bump when releasing
-#define FW_VERSION "5.3.0"
+#define FW_VERSION "5.4.0"
 // WiFi
 String WIFI_HOSTNAME = "STAIR-LIGHTS";
 String WIFI_SSID     = SECRET_WIFI_SSID;
@@ -129,6 +129,11 @@ volatile bool publishNames = false;           // loop() sends the pattern list o
 portMUX_TYPE lightStatusMux = portMUX_INITIALIZER_UNLOCKED;
 char lightStatus[48] = "";
 volatile bool lightStatusChanged = false;
+// each light's colour as last sent to the strip (brightness included) - under lightStatusMux.
+// loop() pushes it to open /lights pages, at most every LIGHT_EVENT_MS
+#define LIGHT_EVENT_MS 50
+uint8_t shownColors[NUMPIXELS][3] = {};
+volatile bool shownColorsChanged = false;
 File patternUploadFile;                       // web server's task only
 bool patternUploadTooBig = false;
 

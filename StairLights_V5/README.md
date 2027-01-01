@@ -42,6 +42,9 @@ access point: join it and the setup page opens at `http://192.168.42.1/`.
 
 `http://<controller>/lights` (also the **Lights and patterns** button on the setup page):
 
+- each light's colour, number and brightness, live: the controller sends them as they change, up to 20 times
+  a second. Brightness is the light's output (its brightest colour, 0-100 %), so dim colours read lower than
+  the pattern's own brightness setting
 - what is showing now, and a button for each pattern (and the solid colour) to show it
 - **Upload setup file**: the file goes straight to flash, then is checked. A file with an error is
   rejected with the line number, and the old file stays in use
