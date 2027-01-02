@@ -57,7 +57,6 @@ void LowPower_Hold();
 void LowPower_Release();
 void LowPower_Idle();
 void ColorChangeTask(void * parameter);
-void SetColors(uint8_t r, uint8_t g, uint8_t b, uint8_t bright);
 bool ScanPatternFile(const char *path, std::vector<String> *names, int want, std::vector<StairStep> *steps, String &err);
 int PatternCount();
 int FindPattern(const String &text);
@@ -97,71 +96,18 @@ void MQTT_Callback(char* topic, byte* message, unsigned int length)
     Serial.println(")");
   #endif
 
-  if(strcmp(topic, subscribed_topic[SUBSCRIBE_RED].c_str()) == 0)
+  if(strcmp(topic, subscribed_topic[SUBSCRIBE_PATTERN].c_str()) == 0)
   {
-    redVal = atoi(messageTemp.c_str());
-    redVal = map(redVal, 0, 100, 0, 255);
-    lightingChange = true;
-    #ifdef DEBUG_VERBOSE
-      Serial.print("Red ");
-      Serial.println(redVal);
-    #endif  
-  }
-  else if(strcmp(topic, subscribed_topic[SUBSCRIBE_GREEN].c_str()) == 0)
-  {
-    greenVal = atoi(messageTemp.c_str());
-    greenVal = map(greenVal, 0, 100, 0, 255);
-    lightingChange = true;
-    #ifdef DEBUG_VERBOSE
-      Serial.print("Green ");
-      Serial.println(greenVal);
-    #endif
-  }
-  else if(strcmp(topic, subscribed_topic[SUBSCRIBE_BLUE].c_str()) == 0)
-  {
-    blueVal = atoi(messageTemp.c_str());
-    blueVal = map(blueVal, 0, 100, 0, 255);
-    lightingChange = true;
-    #ifdef DEBUG_VERBOSE
-      Serial.print("Blue ");
-      Serial.println(blueVal);
-    #endif
-  }
-  else if(strcmp(topic, subscribed_topic[SUBSCRIBE_BRIGHT].c_str()) == 0)
-  {
-    brightVal =  atoi(messageTemp.c_str());
-    brightVal = map(brightVal, 0, 100, 0, MAX_BRIGHT);
-    lightingChange = true;
-    #ifdef DEBUG_VERBOSE
-      Serial.print("Brightness ");
-      Serial.println(brightVal);
-    #endif
-  }
-  else if(strcmp(topic, subscribed_topic[SUBSCRIBE_PATTERN].c_str()) == 0)
-  {
-    // 0 = solid colour, 1.. = pattern from the setup file, or a pattern's name
+    // 0 (or "off") = off, 1.. = pattern from the setup file, or a pattern's name
     int number = FindPattern(messageTemp);
     if(number >= 0)
     {
-      patternVal = number;
       SelectPattern(number);
     }
     #ifdef DEBUG_VERBOSE
       Serial.printf("Pattern \"%s\" -> %d%s\n", messageTemp.c_str(), number, (number < 0) ? " (no such pattern, ignored)" : "");
     #endif
   }
-  #ifdef DEBUG_EXTRA_VERBOSE
-    Serial.print("New pattern: ");
-    Serial.println(patternVal);
-    Serial.print("New color: 0x");
-    Serial.print(redVal, HEX);
-    Serial.print(" 0x");
-    Serial.print(greenVal, HEX);
-    Serial.print(" 0x");
-    Serial.print(blueVal, HEX);
-    Serial.print(" 0x");
-    Serial.println(brightVal, HEX);
-  #endif
   // OLED line 3 follows what ColorChangeTask shows (lightStatus)
 }
 //
@@ -328,12 +274,16 @@ void setup()
 
   // Start web server
   server.begin();
-  redVal = 255;
-  greenVal = 255;
-  blueVal = 255;
-  brightVal = 32;
-  patternVal = 0;
-  lightingChange = true;   // ColorChangeTask shows the solid colour once it starts
+  if(!LittleFS.exists(PATTERN_FILE))
+  {
+    String text = "# made by the controller: no setup file was loaded\n[pattern] " DEFAULT_PATTERN_NAME "\n";
+    for(int pixelIdx = 0; pixelIdx < NUMPIXELS; pixelIdx++)
+    {
+      text += DEFAULT_PATTERN_COLOUR " ";
+    }
+    text += String(DEFAULT_PATTERN_MS) + "\n";
+    LITTLEFS_WriteFile(LittleFS, PATTERN_FILE, text.c_str());
+  }
   if(LittleFS.exists(PATTERN_FILE))
   {
     String err;
@@ -343,16 +293,21 @@ void setup()
       Serial.printf("[Patterns] %s: %s\n", PATTERN_FILE, err.c_str());
     }
   }
-  // what was playing before the restart (openHAB may send it again anyway)
+  // what was playing before the restart (openHAB may send it again anyway), or the default
+  requestedPattern = patternNames.empty() ? 0 : 1;
   if(LittleFS.exists(SELECTED_FILE))
   {
     String saved = LITTLEFS_ReadFile(LittleFS, SELECTED_FILE);
     saved.trim();
     int number = saved.toInt();
-    if((number >= 0) && (number <= (int)patternNames.size()))
+    // off is saved as "off": a "0" is firmware 5.4's solid colour, so it gets the default
+    if(saved == "off")
+    {
+      requestedPattern = 0;
+    }
+    else if((number > 0) && (number <= (int)patternNames.size()))
     {
       requestedPattern = number;
-      patternVal = number;
     }
   }
   #ifdef DEBUG_VERBOSE
@@ -440,7 +395,8 @@ void loop()
   {
     saveSelection = false;
     xSemaphoreTake(fileMutex, portMAX_DELAY);
-    LITTLEFS_WriteFile(LittleFS, SELECTED_FILE, String((int)requestedPattern).c_str());
+    int number = requestedPattern;
+    LITTLEFS_WriteFile(LittleFS, SELECTED_FILE, (number == 0) ? "off" : String(number).c_str());
     xSemaphoreGive(fileMutex);
   }
   if(publishNames && mqtt_connected)
@@ -450,7 +406,7 @@ void loop()
     xSemaphoreTake(fileMutex, portMAX_DELAY);
     std::vector<String> names = patternNames;
     xSemaphoreGive(fileMutex);
-    String list = "0=Solid colour";
+    String list = "0=Off";
     for(size_t idx = 0; idx < names.size(); idx++)
     {
       String name = names[idx];
@@ -1378,9 +1334,9 @@ void LowPower_Idle()
 }
 // ================================ end low power functions ================================// ================================ begin device specific functions ========================================
 //
-// the strip belongs to this task (core 0): it shows the solid colour (pattern 0) or plays the
-// selected pattern from the setup file, looping. Others only set requestedPattern /
-// patternReload / lightingChange
+// the strip belongs to this task (core 0): it plays the selected pattern from the setup
+// file, looping, or keeps the lights off (pattern 0). Others only set requestedPattern /
+// patternReload
 static void SetShownColors(const uint8_t rgb[NUMPIXELS][3])
 {
   portENTER_CRITICAL(&lightStatusMux);
@@ -1403,7 +1359,7 @@ void ColorChangeTask( void * parameter)
   neoPixelStrip.begin();
   neoPixelStrip.setBrightness(MAX_BRIGHT);   // each light's brightness is in its colour
   Serial.printf("neoPixelStrip started on core %d\n", xPortGetCoreID());
-  int playing = -1;            // what's showing: 0 = solid colour, 1.. = pattern
+  int playing = -1;            // what's showing: 0 = off, 1.. = pattern
   size_t stepIdx = 0;
   unsigned long stepStart = 0;
   while(true)
@@ -1427,7 +1383,7 @@ void ColorChangeTask( void * parameter)
         xSemaphoreGive(fileMutex);
         if(!ok)
         {
-          Serial.printf("[Patterns] can't play %d: %s - solid colour instead\n", want, err.c_str());
+          Serial.printf("[Patterns] can't play %d: %s - lights off\n", want, err.c_str());
           patternSteps.clear();
         }
       }
@@ -1441,7 +1397,8 @@ void ColorChangeTask( void * parameter)
       }
       else
       {
-        lightingChange = true;   // solid colour (pattern 0, or the pattern couldn't be read)
+        ShowStep(StairStep{});   // all off: pattern 0, or the pattern couldn't be read
+        SetLightStatus((playing == 0) ? String("Off") : "P" + String(playing) + " can't be read");
       }
     }
     // a static pattern (every time 0) holds its first step until MQTT or /lights picks another
@@ -1459,34 +1416,8 @@ void ColorChangeTask( void * parameter)
         ShowStep(patternSteps[stepIdx]);
       }
     }
-    else if(lightingChange)
-    {
-      SetColors(redVal, greenVal, blueVal, brightVal);
-    }
     vTaskDelay(1);
   }
-}
-// the solid colour (pattern 0) - brightness scales the colour, as in a pattern step
-void SetColors(uint8_t r, uint8_t g, uint8_t b, uint8_t bright)
-{
-  #ifdef DEBUG_VERBOSE
-    Serial.printf("SetColor(%d, %d, %d, %d) on core %d\n", r, g, b, bright, xPortGetCoreID());
-  #endif
-  lightingChange = false;
-  uint8_t sr = (r * bright + 127) / 255, sg = (g * bright + 127) / 255, sb = (b * bright + 127) / 255;
-  uint8_t shown[NUMPIXELS][3];
-  for(int pixelIdx = 0; pixelIdx < NUMPIXELS; pixelIdx++)
-  {
-    neoPixelStrip.setLedColorData(pixelIdx, sr, sg, sb);  // Freenove library
-    shown[pixelIdx][0] = sr;
-    shown[pixelIdx][1] = sg;
-    shown[pixelIdx][2] = sb;
-  }
-  neoPixelStrip.show();
-  SetShownColors(shown);
-  char buf[48];
-  snprintf(buf, sizeof(buf), "R%d G%d B%d Br%d", r, g, b, bright);
-  SetLightStatus(buf);
 }
 // OLED line 3 / the /lights page - any task; loop() redraws the OLED
 void SetLightStatus(const String &text)
@@ -1518,7 +1449,7 @@ String LightColorsString()
   }
   return String(hex);
 }
-// show number (0 = solid colour, 1.. = pattern) and keep the choice in flash
+// show number (0 = off, 1.. = pattern) and keep the choice in flash
 void SelectPattern(int number)
 {
   requestedPattern = number;
@@ -1532,7 +1463,7 @@ int PatternCount()
   xSemaphoreGive(fileMutex);
   return count;
 }
-// "0" .. "N" or a pattern's name (any case) -> its number, -1 = no such pattern
+// "0" .. "N", "off" or a pattern's name (any case) -> its number, -1 = no such pattern
 int FindPattern(const String &text)
 {
   String wanted = text;
@@ -1562,6 +1493,10 @@ int FindPattern(const String &text)
         found = idx + 1;
         break;
       }
+    }
+    if((found < 0) && wanted.equalsIgnoreCase("off"))
+    {
+      found = 0;
     }
   }
   xSemaphoreGive(fileMutex);
@@ -1825,9 +1760,9 @@ the first on the strip. Brightness is the light's output: its brightest colour, 
 <h3>Patterns</h3>
 <div class="list" id="list">{{LIST}}</div>
 <p class="note">openHAB picks the same list over MQTT: send the number (or the name) to
-<code>Stair_Lights/Pattern</code>. 0 = the solid colour from the colour and brightness topics.
+<code>Stair_Lights/Pattern</code>. 0 = off. The first pattern is the default.
 The list goes to openHAB on <code>Stair_Lights/PatternList</code> (retained), e.g.
-<code>0=Solid colour,1=Chase up</code>.</p>
+<code>0=Off,1=Chase up</code>.</p>
 <h3>Setup file</h3>
 <p>{{INFO}}</p>
 <form id="upform"><input type="file" id="patfile" accept=".txt,text/plain" required>
@@ -1915,13 +1850,13 @@ void LightsWebSetup()
     xSemaphoreTake(fileMutex, portMAX_DELAY);
     std::vector<String> names = patternNames;
     xSemaphoreGive(fileMutex);
-    String list = "<button type=\"button\" data-n=\"0\">0. Solid colour (from openHAB)</button>";
+    String list = "<button type=\"button\" data-n=\"0\">0. Off</button>";
     for(size_t idx = 0; idx < names.size(); idx++)
     {
       list += "<button type=\"button\" data-n=\"" + String(idx + 1) + "\">" + String(idx + 1) + ". " + HtmlEscape(names[idx]) + "</button>";
     }
     String info = names.size() ? String(names.size()) + " pattern" + (names.size() == 1 ? "" : "s") + " in the setup file."
-                               : String("No setup file uploaded yet - only the solid colour.");
+                               : String("No setup file, so the lights stay off.");
     String page = FPSTR(LIGHTS_PAGE);
     page.replace("{{NAME}}", HtmlEscape(WIFI_HOSTNAME));
     page.replace("{{VERSION}}", FW_VERSION);
@@ -1948,9 +1883,8 @@ void LightsWebSetup()
       request->send(400, "text/plain", "no such pattern");
       return;
     }
-    patternVal = number;
     SelectPattern(number);
-    request->send(200, "text/plain", (number == 0) ? String("solid colour") : "pattern " + String(number));
+    request->send(200, "text/plain", (number == 0) ? String("off") : "pattern " + String(number));
   });
   // setup file upload: streamed into PATTERN_UPLOAD_FILE (PatternUploadChunk), checked, then it
   // replaces PATTERN_FILE. A bad file changes nothing
@@ -1977,6 +1911,7 @@ void LightsWebSetup()
     xSemaphoreTake(fileMutex, portMAX_DELAY);
     LittleFS.remove(PATTERN_FILE);
     bool saved = LittleFS.rename(PATTERN_UPLOAD_FILE, PATTERN_FILE);
+    bool firstFile = patternNames.empty();
     if(saved)
     {
       patternNames = names;
@@ -1987,10 +1922,10 @@ void LightsWebSetup()
       request->send(500, "text/plain", "couldn't save the file to flash");
       return;
     }
-    // a pattern number past the new list's end falls back to the solid colour
-    if(requestedPattern > (int)names.size())
+    // the first file ever, or a pattern number past the new list's end: show the default
+    if(firstFile || (requestedPattern > (int)names.size()))
     {
-      SelectPattern(0);
+      SelectPattern(1);
     }
     patternReload = true;
     publishNames = true;

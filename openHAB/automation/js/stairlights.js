@@ -1,7 +1,7 @@
 // StairLights_V5: keep the pattern drop-down in step with the controller's setup file.
 //
 // The controller publishes its list, retained, on Stair_Lights/PatternList as
-// "0=Solid colour,1=Chase up,2=Hold amber" - already openHAB's command description option
+// "0=Off,1=Steady white,2=Chase up" - already openHAB's command description option
 // format. This copies it into StairLights_Pattern's commandDescription metadata, so the UI
 // and the sitemap's Selection show the pattern names and send the number.
 //

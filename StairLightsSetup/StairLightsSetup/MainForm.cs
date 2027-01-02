@@ -577,7 +577,7 @@ internal sealed class MainForm : Form
         MessageBox.Show(this,
             $"Saved {Path.GetFileName(dialog.FileName)} ({bytes} bytes):\n\n{string.Join("\n", list)}\n\n" +
             "Upload it on the controller's Lights and patterns page (http://<controller>/lights). " +
-            "openHAB picks a pattern by its number on Stair_Lights/Pattern; 0 = solid colour.",
+            "openHAB picks a pattern by its number on Stair_Lights/Pattern; 0 = off.",
             "Export", MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
 
@@ -704,7 +704,7 @@ internal sealed class MainForm : Form
             "• Play (F5) previews the current pattern: the names on the left show each light's colour.\n\n" +
             "File > Export setup file saves every pattern in one .txt. Upload it on the controller's Lights and patterns " +
             "page (http://<controller>/lights). openHAB picks a pattern by its number (1 = first in the list) on " +
-            "Stair_Lights/Pattern; 0 = the solid colour from the colour and brightness topics.",
+            "Stair_Lights/Pattern; 0 = off.",
             "How to edit", MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
 

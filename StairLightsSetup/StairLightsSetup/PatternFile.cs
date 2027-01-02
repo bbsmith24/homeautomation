@@ -123,7 +123,7 @@ public static class PatternFile
         Line("# light 1 first, each RRGGBBLL (hex red, green, blue, brightness; - = off), then the");
         Line("# step's time in milliseconds. Steps play in order and start over after the last one.");
         Line("# Time 0 on every step = static: the first step stays on until another pattern is picked.");
-        Line("# openHAB picks a pattern by its number (1 = first) on Stair_Lights/Pattern; 0 = solid colour.");
+        Line("# openHAB picks a pattern by its number (1 = first) on Stair_Lights/Pattern; 0 = off.");
         Line("#");
         for (int idx = 0; idx < Lights; idx++)
         {

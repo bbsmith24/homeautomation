@@ -13,7 +13,7 @@
   #error "include/secrets.h is missing - copy include/secrets.example.h to include/secrets.h and fill in your WiFi/MQTT settings"
 #endif
 // firmware version shown on the setup page - bump when releasing
-#define FW_VERSION "5.4.0"
+#define FW_VERSION "5.5.0"
 // WiFi
 String WIFI_HOSTNAME = "STAIR-LIGHTS";
 String WIFI_SSID     = SECRET_WIFI_SSID;
@@ -36,18 +36,10 @@ String mqtt_password = SECRET_MQTT_PASSWORD;
 
 // ----- device specific pubsub topics
 // subscribed (listening) topic(s)
-#define MAX_SUBSCRIBE 5
+#define MAX_SUBSCRIBE 1
 // defines for subscribed topics - more descriptive than array indices
-#define SUBSCRIBE_RED 0
-#define SUBSCRIBE_GREEN 1
-#define SUBSCRIBE_BLUE 2
-#define SUBSCRIBE_BRIGHT 3
-#define SUBSCRIBE_PATTERN 4
-String subscribed_topic[MAX_SUBSCRIBE] =  { "Stair_Lights/RedVal",
-                                            "Stair_Lights/GreenVal",
-                                            "Stair_Lights/BlueVal",
-                                            "Stair_Lights/Brightness",
-                                            "Stair_Lights/Pattern" };
+#define SUBSCRIBE_PATTERN 0
+String subscribed_topic[MAX_SUBSCRIBE] =  { "Stair_Lights/Pattern" };
 // published topics to send to server
 #define MAX_PUBLISH 4
 // add defines here to avoid remembering what the index means - optional
@@ -57,7 +49,7 @@ String subscribed_topic[MAX_SUBSCRIBE] =  { "Stair_Lights/RedVal",
 #define BOOT_TIME 3
 
 // PatternList: the whole selection list in one message, in openHAB's command description
-// format - "0=Solid colour,1=Chase up,2=Hold amber". Retained, so openHAB gets it again
+// format - "0=Off,1=Steady white,2=Chase up". Retained, so openHAB gets it again
 // after a restart; sent on each MQTT connect and after a setup file upload.
 String published_topic[MAX_PUBLISH] = { "Stair_Lights/LastUpdate",
                                         "Stair_Lights/PatternList",
@@ -86,13 +78,6 @@ String published_payload[MAX_PUBLISH];
 //Adafruit_NeoPixel neoPixelStrip;// = Adafruit_NeoPixel(NUMPIXELS, NEO_PIN, NEO_GRB + NEO_KHZ400);
 Freenove_ESP32_WS2812 neoPixelStrip = Freenove_ESP32_WS2812(NUMPIXELS, NEO_PIN, NEO_CHANNEL, TYPE_GRB);
 
-uint8_t redVal;
-uint8_t greenVal;
-uint8_t blueVal;
-uint8_t brightVal;
-uint8_t patternVal;
-volatile bool lightingChange = false;
-
 // ----- stored patterns -----
 // The setup file (made by StairLightsSetup, uploaded on the /lights page) holds any number of
 // patterns. "[pattern] name" starts each one, then one step per line: 14 colours, light 1 first,
@@ -100,12 +85,19 @@ volatile bool lightingChange = false;
 // then the step's time in ms. Steps play in order and start over after the last one. A static
 // pattern has time 0 on every step: its first step stays on until MQTT (or /lights) picks
 // something else. Blank lines and anything after # or // are ignored.
-// Stair_Lights/Pattern picks what shows: 0 = the solid colour from the RGB/brightness topics,
-// 1.. = that pattern from the file (a pattern's name works too). The choice is kept in flash.
+// Stair_Lights/Pattern picks what shows: 0 = off, 1.. = that pattern from the file (a pattern's
+// name works too). The choice is kept in flash. The first pattern in the file is the default: it
+// shows when there is no saved choice, or the saved one isn't in the file any more. With no file
+// at all, startup makes one: every light white at 10 %.
 #include <vector>
 #define PATTERN_FILE "/patterns.txt"
 #define PATTERN_UPLOAD_FILE "/patterns.new"   // upload lands here, replaces PATTERN_FILE once checked
 #define SELECTED_FILE "/selected.txt"
+// the pattern in the file made when there is none: one step, sent again every second so that a
+// strip that lost power comes back on
+#define DEFAULT_PATTERN_NAME "White 10%"
+#define DEFAULT_PATTERN_COLOUR "FFFFFF1A"     // RRGGBBLL - 1A hex = 26 of 255 = 10 %
+#define DEFAULT_PATTERN_MS 1000
 #define MAX_PATTERNS 32
 #define MAX_PATTERN_STEPS 1000                // per pattern - 46 KB of steps in RAM
 #define MAX_STEP_MS 3600000UL
@@ -121,7 +113,7 @@ struct StairStep
 std::vector<StairStep> patternSteps;          // the playing pattern - ColorChangeTask only
 std::vector<String> patternNames;             // names in file order - under fileMutex
 SemaphoreHandle_t fileMutex = NULL;           // pattern file and patternNames
-volatile int requestedPattern = 0;            // 0 = solid colour, 1.. = pattern
+volatile int requestedPattern = 0;            // 0 = off, 1.. = pattern
 volatile bool patternReload = false;          // the file changed - ColorChangeTask reloads
 volatile bool saveSelection = false;          // loop() writes requestedPattern to flash
 volatile bool publishNames = false;           // loop() sends the pattern list over MQTT

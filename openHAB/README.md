@@ -23,10 +23,8 @@ Needs the **MQTT binding** and the **JavaScript Scripting** add-on (openHAB 4.x)
 
 | Item | Topic | What it does |
 |---|---|---|
-| `StairLights_Pattern` | `Stair_Lights/Pattern` | 0 = solid colour, 1.. = a pattern from the setup file |
-| `StairLights_PatternList` | `Stair_Lights/PatternList` | the controller's list, e.g. `0=Solid colour,1=Chase up` (retained) |
-| `StairLights_Red`, `_Green`, `_Blue` | `Stair_Lights/RedVal` ... | solid colour, 0-100 % |
-| `StairLights_Brightness` | `Stair_Lights/Brightness` | solid colour brightness, 0-100 % |
+| `StairLights_Pattern` | `Stair_Lights/Pattern` | 0 = off, 1.. = a pattern from the setup file |
+| `StairLights_PatternList` | `Stair_Lights/PatternList` | the controller's list, e.g. `0=Off,1=Steady white` (retained) |
 | `StairLights_LastUpdate`, `_BootTime` | `Stair_Lights/LastUpdate`, `BootTime` | controller's last report and start time |
 
 **How the pattern list gets to the drop-down:** the controller publishes the whole list,
@@ -38,4 +36,4 @@ retained message can arrive before the rule has loaded. Don't add a `commandDesc
 
 To check it: Settings > Items > `StairLights_Pattern` > Metadata should show a Command Description
 with the pattern options, and the openHAB log (`openhab-cli showlogs`) shows
-`Stair light patterns: 0=Solid colour,...` when the list arrives.
+`Stair light patterns: 0=Off,...` when the list arrives.

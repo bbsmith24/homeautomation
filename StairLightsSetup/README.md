@@ -12,8 +12,8 @@ from this folder.
 ## Editing patterns
 
 Each pattern is a group of 14 rows (one per light) under a header row, with time running across in
-100 ms steps. The list order is the number openHAB uses: the first pattern is 1, and 0 is always the
-controller's solid colour.
+100 ms steps. The list order is the number openHAB uses: the first pattern is 1, and 0 is always off.
+The first pattern is also the controller's default.
 
 - Pick a colour and brightness in the toolbar, then drag along an empty part of a light's row to add an on-time.
 - Drag a bar to move it (up or down onto another light too), or drag either end to change its length.

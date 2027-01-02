@@ -3,13 +3,6 @@ sitemap stairlights label="Stair lights" {
         // no mappings: the options come from the controller's pattern list (see the rule)
         Selection item=StairLights_Pattern
     }
-    // colour and brightness set the solid colour only - patterns carry their own
-    Frame label="Solid colour (pattern 0)" {
-        Slider item=StairLights_Brightness
-        Slider item=StairLights_Red
-        Slider item=StairLights_Green
-        Slider item=StairLights_Blue
-    }
     Frame label="Controller" {
         Text item=StairLights_LastUpdate
         Text item=StairLights_BootTime
