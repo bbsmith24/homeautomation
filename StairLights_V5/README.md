@@ -87,3 +87,6 @@ FF500080 FF500080 - - - - - - - - - - - - 100
 | 2 | The MQTT client name when connected, `MQTT failed`, or `No MQTT in AP mode` |
 | 3 | What is showing: `P2 Chase up` for a pattern, or `Off` |
 | 4 | `STAIRLIGHTS` |
+
+To limit burn-in the display runs dimmer than the library default (`OLED_CONTRAST`, 0-255) and the text
+moves by one pixel a minute, up to 7 down and 2 to the right (`OLED_SHIFT_MS`).

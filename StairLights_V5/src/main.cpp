@@ -49,6 +49,7 @@ void LITTLEFS_AppendFile(fs::FS &fs, const char * path, const char * message);
 void LITTLEFS_ListDir(fs::FS &fs, const char * dirname, uint8_t levels);
 void LITTLEFS_DeleteFile(fs::FS &fs, const char * path);
 void RefreshOLED(int fontSize);
+void ShiftOLED();
 void onOTAStart();
 void onOTAProgress(size_t current, size_t final);
 void onOTAEnd(bool success);
@@ -127,6 +128,8 @@ void setup()
     #endif
     for(;;); // Don't proceed, loop forever
   }
+  oledDisplay.ssd1306_command(SSD1306_SETCONTRAST);
+  oledDisplay.ssd1306_command(OLED_CONTRAST);
   oledString[0] = "-----";
   oledString[1] = "-----";
   oledString[2] = "-----";
@@ -334,6 +337,8 @@ void loop()
 {
   // battery devices: let the CPU light sleep for a moment each pass
   LowPower_Idle();
+  // before the AP mode return below, so the text moves in setup mode too
+  ShiftOLED();
   // settings submitted from the setup page - apply and save them (restarts) once the response has gone out
   if(settingsPending && (millis() - settingsPendingMillis > 1000))
   {
@@ -1233,14 +1238,36 @@ void RefreshOLED(int fontSize)
   oledDisplay.clearDisplay();
   oledDisplay.setTextSize(fontSize);             // Draw 2X-scale text
   oledDisplay.setTextColor(SSD1306_WHITE);
-  int y = 0;
+  int y = oledShiftY;
   for(int idx = 0; idx < 4; idx++)
   {
-    oledDisplay.setCursor(0,y);             // Start at top-left corner
+    oledDisplay.setCursor(oledShiftX,y);
     oledDisplay.print(oledString[idx].c_str());
     y+= 16;
   }
   oledDisplay.display();
+}
+// burn-in: move the text one pixel every OLED_SHIFT_MS - down and back up, and one pixel
+// sideways at each turn
+void ShiftOLED()
+{
+  static unsigned long lastShift = 0;
+  static int stepY = 1;
+  if(millis() - lastShift < OLED_SHIFT_MS)
+  {
+    return;
+  }
+  lastShift = millis();
+  if((oledShiftY + stepY < 0) || (oledShiftY + stepY > OLED_SHIFT_Y_MAX))
+  {
+    stepY = -stepY;
+    oledShiftX = (oledShiftX + 1) % (OLED_SHIFT_X_MAX + 1);
+  }
+  else
+  {
+    oledShiftY += stepY;
+  }
+  RefreshOLED(1);
 }
 // ================================ end OLED display functions ================================
 // ================================ begin ElegantOTA support functions ========================================

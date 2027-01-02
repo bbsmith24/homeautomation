@@ -13,7 +13,7 @@
   #error "include/secrets.h is missing - copy include/secrets.example.h to include/secrets.h and fill in your WiFi/MQTT settings"
 #endif
 // firmware version shown on the setup page - bump when releasing
-#define FW_VERSION "5.5.0"
+#define FW_VERSION "5.6.0"
 // WiFi
 String WIFI_HOSTNAME = "STAIR-LIGHTS";
 String WIFI_SSID     = SECRET_WIFI_SSID;
@@ -117,6 +117,15 @@ volatile int requestedPattern = 0;            // 0 = off, 1.. = pattern
 volatile bool patternReload = false;          // the file changed - ColorChangeTask reloads
 volatile bool saveSelection = false;          // loop() writes requestedPattern to flash
 volatile bool publishNames = false;           // loop() sends the pattern list over MQTT
+// OLED burn-in: lit pixels fade with use, so run it dimmer than the library's 207 (0-255) and
+// move the text one pixel a minute. The lines are 16 px apart and 8 px high, so there is room for
+// 7 px down; 21 characters are 126 px wide, so 2 px to the right
+#define OLED_CONTRAST 64
+#define OLED_SHIFT_MS 60000
+#define OLED_SHIFT_X_MAX 2
+#define OLED_SHIFT_Y_MAX 7
+int oledShiftX = 0;
+int oledShiftY = 0;
 // what the lights show, for OLED line 3 and the /lights page - ColorChangeTask writes it
 portMUX_TYPE lightStatusMux = portMUX_INITIALIZER_UNLOCKED;
 char lightStatus[48] = "";
